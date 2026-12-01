@@ -514,6 +514,7 @@ server.mount_proc "/settings/spark" do |request, response|
   end
 
   spark_default_model = ai_default_model_id(spark_models)
+  classification_status = spark_grade_classification_status
   spark_config_source = File.exist?("/data/options.json") ? "addon" : "env"
   response["Content-Type"] = "text/html; charset=utf-8"
   response["Cache-Control"] = "no-cache"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.2
+
+- Give Spark automatic grade categorization the normal 120-second response timeout instead of cutting requests off after 30 seconds.
+- Show categorization progress, assignment counts, and the latest error in Spark settings; distinguish slow-response timeouts from offline servers.
+- Center perfect-score badges inside green module status labels, with roomier padding and responsive spacing.
+
 ## 1.17.1
 
 - Round summed class-header percentages to the nearest whole number, matching grade snapshots and trend headers.

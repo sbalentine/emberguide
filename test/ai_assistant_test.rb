@@ -74,6 +74,7 @@ class AiAssistantTest < Minitest::Test
     @saved_env = ENV.to_h.slice("LLM_URL", "LLM_API_KEY")
     %w[LLM_URL LLM_API_KEY].each { |name| ENV.delete(name) }
     FileUtils.rm_f(SPARK_SETTINGS_FILE)
+    FileUtils.rm_f(GRADE_OVERRIDES_FILE)
     $ai_default_model = nil
   end
 
@@ -81,6 +82,7 @@ class AiAssistantTest < Minitest::Test
     %w[LLM_URL LLM_API_KEY].each { |name| ENV.delete(name) }
     ENV.update(@saved_env)
     FileUtils.rm_f(SPARK_SETTINGS_FILE)
+    FileUtils.rm_f(GRADE_OVERRIDES_FILE)
     $ai_default_model = nil
     @fake&.stop
   end
@@ -483,6 +485,21 @@ class AiAssistantTest < Minitest::Test
     ENV["LLM_URL"] = @fake.url
     error = assert_raises(AiUnavailable) { ai_ask(sample_data, [{ "role" => "user", "content" => "Hi" }]) }
     assert_match(/HTTP 500/, error.message)
+  end
+
+  def test_read_timeout_reports_slow_processing_instead_of_offline
+    uri = URI("http://127.0.0.1:1/v1/chat/completions")
+    with_replaced_method(Net::HTTP, :start, ->(*, **) { raise Net::ReadTimeout }) do
+      output, = capture_io do
+        error = assert_raises(AiUnavailable) do
+          ai_http(uri, Net::HTTP::Post.new(uri.request_uri), read_timeout: 7)
+        end
+        assert_includes error.message, "timed out"
+        assert_includes error.message, "7 seconds without response data"
+        refute_includes error.message, "offline"
+      end
+      assert_includes output, "request timed out after 7 seconds"
+    end
   end
 
   def test_status_reports_key_and_model_problems_only_when_checking_the_server

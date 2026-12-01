@@ -106,6 +106,26 @@
       <h2>Automatic grade categories</h2>
       <p class="settings-intro">Let Spark categorize new and previously uncategorized scored assignments during Canvas refresh. It uses each weighted class's existing categories and classified assignments as examples, choosing its best guess even when uncertain.</p>
       <p class="settings-intro">Spark never changes scores, weights, or existing category choices. Hidden and excluded grades are skipped. Only assignment titles, category names, and category examples are sent to your configured Spark server; web search is not used. If Spark is offline or returns an invalid answer, the grade stays uncategorized with its usual amber marker and is retried on the next refresh.</p>
+      <div class="backup-message<%= " error" if classification_status[:error] %>" role="status">
+        <% if classification_status[:running] %>
+          <strong>Spark is categorizing grades.</strong>
+          Categorized <%= classification_status[:categorized] %> assignment(s) so far.
+          Each batch allows <%= AI_READ_TIMEOUT %> seconds without response data. Reload this page to check progress.
+        <% elsif classification_status[:finished_at] %>
+          <strong><%= classification_status[:error] ? "Spark couldn't categorize all grades." : "Automatic grade category run finished." %></strong>
+          Categorized <%= classification_status[:categorized] %> of <%= classification_status[:attempted] %> attempted assignment(s).
+          Last run: <%= h classification_status[:finished_at] %>.
+          <% if classification_status[:attempted].zero? && !classification_status[:error] %>
+            No uncategorized scored assignments were found in visible classes using weighted grading.
+          <% end %>
+        <% else %>
+          Automatic categories haven't run since EmberGuide started. When enabled, they run on the next Canvas refresh and only for classes using weighted grading.
+        <% end %>
+        <% if classification_status[:error] %>
+          <%= h classification_status[:error] %>
+          Uncategorized grades will be retried on the next Canvas refresh.
+        <% end %>
+      </div>
       <form method="post" action="/settings/spark">
         <input type="hidden" name="action" value="grade_classification">
         <label class="spark-grade-toggle">

@@ -1,4 +1,14 @@
 GRADE_CLASSIFICATION_BATCH_SIZE = 20
+GRADE_CLASSIFICATION_STATUS_MUTEX = Mutex.new
+$grade_classification_status = {}
+
+def spark_grade_classification_status
+  GRADE_CLASSIFICATION_STATUS_MUTEX.synchronize { $grade_classification_status.dup }
+end
+
+def update_spark_grade_classification_status(status)
+  GRADE_CLASSIFICATION_STATUS_MUTEX.synchronize { $grade_classification_status = status.dup }
+end
 
 def spark_grade_category_choices(categories, examples, candidates)
   payload = {
@@ -23,7 +33,7 @@ def spark_grade_category_choices(categories, examples, candidates)
   answer = ai_ask(
     {}, [{ "role" => "user", "content" => "Categorize every assignment in the supplied class data." }],
     system_prompt: prompt, response_format: { "type" => "json_object" },
-    max_tokens: 2500, read_timeout: 30
+    max_tokens: 2500
   )
   result = JSON.parse(answer)
   choices = result["assignments"] if result.is_a?(Hash)
@@ -39,7 +49,12 @@ rescue JSON::ParserError
 end
 
 def auto_classify_grade_categories(data)
+  status = nil
+  errors = []
   return unless load_spark_settings["auto_classify_grades"]
+
+  status = { running: true, categorized: 0, attempted: 0, error: nil, started_at: Time.now.iso8601 }
+  update_spark_grade_classification_status(status)
   raise AiUnavailable, "Set up the Spark server to categorize grades." unless ai_enabled?
 
   overrides = load_grade_overrides
@@ -62,6 +77,8 @@ def auto_classify_grade_categories(data)
       return unless load_spark_settings["auto_classify_grades"]
 
       assignments = batch.map { |grade| { "id" => grading_assignment_key(grade), "name" => assignment_name(grade).to_s[0, 300] } }
+      status[:attempted] += assignments.length
+      update_spark_grade_classification_status(status)
       choices = spark_grade_category_choices(settings["categories"], examples, assignments)
       GRADE_OVERRIDES_MUTEX.synchronize do
         return unless load_spark_settings["auto_classify_grades"]
@@ -84,13 +101,24 @@ def auto_classify_grade_categories(data)
         end
         if added > 0
           save_grade_overrides(latest)
+          status[:categorized] += added
+          update_spark_grade_classification_status(status)
           puts "Spark categorized #{added} grade(s) for course #{course_id}."
         end
       end
     rescue AiUnavailable => e
+      errors << "Course #{course_id}: #{e.message}"
+      status[:error] = errors.join(" ")
+      update_spark_grade_classification_status(status)
       puts "Spark automatic grade categories failed for course #{course_id}: #{e.message} Uncategorized grades will be retried on the next refresh."
     end
   end
 rescue AiUnavailable, CourseGradingError, SystemCallError => e
+  errors << e.message
   puts "Spark automatic grade categories failed: #{e.class}: #{e.message} Uncategorized grades will be retried on the next refresh."
+ensure
+  if status
+    status.merge!(running: false, error: errors.empty? ? nil : errors.join(" "), finished_at: Time.now.iso8601)
+    update_spark_grade_classification_status(status)
+  end
 end

@@ -7,6 +7,7 @@ class GradeClassificationTest < Minitest::Test
     @saved_dashboard = $dashboard_data
     @saved_update = $last_successful_update
     @saved_error = $last_refresh_error
+    @saved_classification_status = spark_grade_classification_status
     @files = [SPARK_SETTINGS_FILE, GRADE_OVERRIDES_FILE, HIDDEN_COURSES_FILE, MANUAL_COURSEWORK_FILE]
     @files.each { |file| FileUtils.rm_f(file) }
     $ai_default_model = nil
@@ -20,6 +21,7 @@ class GradeClassificationTest < Minitest::Test
     $dashboard_data = @saved_dashboard
     $last_successful_update = @saved_update
     $last_refresh_error = @saved_error
+    update_spark_grade_classification_status(@saved_classification_status)
     $ai_default_model = nil
   end
 
@@ -107,6 +109,37 @@ class GradeClassificationTest < Minitest::Test
     end
     capture_io { auto_classify_grade_categories(data) }
     assert_equal 1, @fake.requests.length, "Already categorized work must not be sent again"
+    assert_equal 0, spark_grade_classification_status[:attempted]
+    refute spark_grade_classification_status[:running]
+  end
+
+  def test_inference_longer_than_thirty_seconds_uses_normal_timeout_and_reports_progress
+    data = prepare_classification
+    @fake = FakeLlamaServer.new(answer: JSON.generate(choices))
+    ENV["LLM_URL"] = @fake.url
+    save_spark_model("local", ["local"])
+    update_spark_grade_classification_status(running: false, error: "Previous failure")
+    original_start = Net::HTTP.method(:start)
+    delayed_request = lambda do |*args, **kwargs, &block|
+      status = spark_grade_classification_status
+      assert status[:running]
+      assert_equal 3, status[:attempted]
+      assert_equal 0, status[:categorized]
+      assert_nil status[:error]
+      # Model a 45-second inference without waiting in the test.
+      raise Net::ReadTimeout if kwargs.fetch(:read_timeout) < 45
+
+      original_start.call(*args, **kwargs, &block)
+    end
+    with_replaced_method(Net::HTTP, :start, delayed_request) do
+      capture_io { auto_classify_grade_categories(data) }
+    end
+    assert_equal "quiz", load_grade_overrides.dig("grading", "1", "assignments", "canvas-11")
+    status = spark_grade_classification_status
+    refute status[:running]
+    assert_nil status[:error]
+    assert_equal 3, status[:categorized]
+    assert status[:finished_at]
   end
 
   def test_invalid_or_incomplete_responses_save_nothing_and_report_failure
@@ -126,6 +159,10 @@ class GradeClassificationTest < Minitest::Test
       assert_includes output, "Spark automatic grade categories failed"
       assert_includes output, "retried on the next refresh"
       assert_equal before, load_grade_overrides
+      status = spark_grade_classification_status
+      refute status[:running]
+      assert_equal 0, status[:categorized]
+      assert_includes status[:error], "assignment categories"
     end
   end
 
@@ -163,6 +200,11 @@ class GradeClassificationTest < Minitest::Test
     with_replaced_method(self, :ai_ask, reply) { capture_io { auto_classify_grade_categories(data) } }
     assert_equal({ "canvas-10" => "work" }, load_grade_overrides.dig("grading", "1", "assignments"))
     assert_equal "other", load_grade_overrides.dig("grading", "3", "assignments", "canvas-30")
+    status = spark_grade_classification_status
+    assert_equal 1, status[:categorized]
+    assert_equal 4, status[:attempted]
+    assert_includes status[:error], "Course 1:"
+    refute status[:running]
   end
 
   def test_disabling_or_changing_categories_during_request_discards_result
@@ -174,6 +216,7 @@ class GradeClassificationTest < Minitest::Test
     end
     with_replaced_method(self, :ai_ask, disable) { capture_io { auto_classify_grade_categories(data) } }
     assert_equal({ "canvas-10" => "work" }, load_grade_overrides.dig("grading", "1", "assignments"))
+    refute spark_grade_classification_status[:running]
 
     update_spark_settings { |settings| settings["auto_classify_grades"] = true }
     change = lambda do |*, **|
@@ -232,5 +275,14 @@ class GradeClassificationTest < Minitest::Test
     saved = load_grade_overrides.dig("grading", "1", "assignments")
     assert_equal 25, saved.keys.count { |id| id.match?(/\Acanvas-1[012]\d\z/) }
     assert_equal "work", saved["canvas-124"]
+  end
+
+  def test_missing_server_is_reported_in_run_status
+    data = prepare_classification
+    capture_io { auto_classify_grade_categories(data) }
+    status = spark_grade_classification_status
+    refute status[:running]
+    assert_equal 0, status[:categorized]
+    assert_includes status[:error], "Set up the Spark server"
   end
 end

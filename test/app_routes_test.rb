@@ -338,6 +338,38 @@ class AppRoutesTest < Minitest::Test
     FileUtils.rm_f(SPARK_SETTINGS_FILE)
   end
 
+  def test_spark_settings_show_classification_progress_errors_and_latest_success
+    saved_status = spark_grade_classification_status
+    saved_url = ENV.delete("LLM_URL")
+    update_spark_grade_classification_status({})
+    assert_includes request("/settings/spark").body, "haven't run since EmberGuide started"
+
+    update_spark_grade_classification_status(running: true, categorized: 2, attempted: 5, error: nil)
+    page = request("/settings/spark")
+    assert_equal "200", page.code
+    assert_includes page.body, "Spark is categorizing grades."
+    assert_includes page.body, "Categorized 2 assignment(s) so far."
+    assert_includes page.body, "Reload this page to check progress."
+
+    update_spark_grade_classification_status(running: false, categorized: 2, attempted: 5,
+      finished_at: Time.now.iso8601, error: "Spark timed out <details>")
+    page = request("/settings/spark")
+    assert_includes page.body, "Spark couldn't categorize all grades."
+    assert_includes page.body, "Categorized 2 of 5 attempted assignment(s)."
+    assert_includes page.body, "Spark timed out &lt;details&gt;"
+    assert_includes page.body, "retried on the next Canvas refresh"
+
+    update_spark_grade_classification_status(running: false, categorized: 0, attempted: 0,
+      finished_at: Time.now.iso8601, error: nil)
+    page = request("/settings/spark")
+    assert_includes page.body, "Automatic grade category run finished."
+    assert_includes page.body, "No uncategorized scored assignments were found"
+    refute_includes page.body, "Spark timed out"
+  ensure
+    update_spark_grade_classification_status(saved_status)
+    ENV["LLM_URL"] = saved_url
+  end
+
   def test_parent_context_excludes_hidden_classes_without_erasing_their_notes
     ENV.delete("LLM_URL")
     $dashboard_data["courses"] << { "id" => 2, "name" => "Science" }

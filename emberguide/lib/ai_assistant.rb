@@ -136,7 +136,10 @@ def ai_http(uri, request, read_timeout: AI_READ_TIMEOUT, &block)
     open_timeout: AI_OPEN_TIMEOUT,
     read_timeout: read_timeout
   ) { |http| http.request(request, &block) }
-rescue SocketError, SystemCallError, Net::OpenTimeout, Net::ReadTimeout, OpenSSL::SSL::SSLError, IOError => e
+rescue Net::ReadTimeout => e
+  puts "#{AI_NAME} request timed out after #{read_timeout} seconds: #{e.class}: #{e.message}"
+  raise AiUnavailable, "#{AI_NAME} timed out waiting for a response (#{read_timeout} seconds without response data). The server may still be loading or processing the model. Try again when it is ready."
+rescue SocketError, SystemCallError, Net::OpenTimeout, OpenSSL::SSL::SSLError, IOError => e
   puts "#{AI_NAME} unreachable: #{e.class}: #{e.message}"
   raise AiUnavailable, "#{AI_NAME} is offline. Make sure the gaming PC is on and llama-server is running."
 end

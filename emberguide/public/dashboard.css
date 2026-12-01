@@ -91,7 +91,7 @@ details.module-item-details > summary:focus-visible { outline: 2px solid var(--p
 .module-item-type { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; }
 .module-item-meta { display: flex; flex-shrink: 0; flex-direction: column; align-items: flex-end; gap: 6px; font-size: 11px; color: var(--muted); }
 .module-completed { color: var(--success); }
-.module-status { padding: 2px 8px; border: 1px solid; border-radius: 999px; font-weight: 600; }
+.module-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; padding: 4px 8px; border: 1px solid; border-radius: 999px; font-weight: 600; line-height: 1.4; }
 .module-status-done { color: var(--success); background: var(--success-bg); border-color: var(--success-border); }
 .module-due-tomorrow { padding: 2px 8px; border: 1px solid rgba(88, 166, 255, 0.32); border-radius: 999px; color: var(--info); background: var(--info-bg); font-weight: 600; }
 .module-status-late { color: var(--warning); background: var(--warning-bg); border-color: var(--warning-border, rgba(255, 201, 107, 0.32)); }
@@ -1917,6 +1917,17 @@ a:hover {
 
 .grade-result.perfect-score {
   color: #714500;
+}
+
+.module-status .grade-result {
+  flex-shrink: 0;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.module-status .perfect-score {
+  padding: 3px 8px;
+  border-radius: 6px;
 }
 
 .perfect-score::after {

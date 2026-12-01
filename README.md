@@ -260,6 +260,12 @@ uncategorized with their existing provisional-grade marker, log an error, and
 retry on the next refresh without preventing Canvas updates. Turning the setting
 off preserves categories already assigned. The setting is included in backups.
 
+Each categorization batch uses Spark's normal 120-second response timeout so a
+model can load and process the request. **Settings → Spark → Automatic grade
+categories** shows the current run's progress or the latest run's assignment
+count and error details, including timeouts rather than reporting them as
+offline. Reload the page to update this status; it resets when EmberGuide restarts.
+
 #### Saved conversations
 
 Spark saves conversations on the EmberGuide server, so questions and answers
@@ -609,7 +615,7 @@ Example:
 ```yaml
 name: "EmberGuide"
 description: "A clear, family-friendly guide to Canvas coursework"
-version: "1.17.1"
+version: "1.17.2"
 url: "https://github.com/sbalentine/emberguide"
 slug: "emberguide"
 init: false
