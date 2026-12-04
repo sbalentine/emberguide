@@ -615,7 +615,7 @@ Example:
 ```yaml
 name: "EmberGuide"
 description: "A clear, family-friendly guide to Canvas coursework"
-version: "1.17.3"
+version: "1.17.4"
 url: "https://github.com/sbalentine/emberguide"
 slug: "emberguide"
 init: false

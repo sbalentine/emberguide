@@ -235,14 +235,6 @@ function initializeDashboard(content, visibleGradeCounts) {
     });
   }
 
-  content.querySelector(".refresh-form")?.addEventListener("submit", (event) => {
-    const button = event.currentTarget.querySelector(".refresh-button");
-
-    button.classList.add("is-refreshing");
-    button.disabled = true;
-    button.setAttribute("aria-label", "Refreshing Canvas");
-  });
-
   content.querySelectorAll(".todo-complete-form").forEach((form) => {
     form.addEventListener("submit", () => {
       const row = form.closest(".todo-row");
@@ -301,6 +293,10 @@ function startDashboardRefresh(content) {
   let renderedHTML = content.innerHTML;
   let draftValues = new Map();
   let submitting = false;
+  let manualRefreshRunning = false;
+  let refreshMessage = "";
+  let refreshTimer;
+  let refreshing = false;
 
   const formValues = (form) => JSON.stringify(Array.from(new FormData(form)));
 
@@ -310,6 +306,53 @@ function startDashboardRefresh(content) {
         (form) => [form, formValues(form)])
     );
     initializeDashboard(content, visibleGradeCounts);
+    renderManualRefresh();
+  }
+
+  function renderManualRefresh() {
+    const button = content.querySelector(".refresh-button");
+    const status = content.querySelector(".refresh-status");
+    if (!button || !status) return;
+
+    button.disabled = manualRefreshRunning;
+    button.classList.toggle("is-refreshing", manualRefreshRunning);
+    button.setAttribute("aria-label", manualRefreshRunning ? "Refreshing Canvas" : "Refresh Canvas");
+    status.textContent = refreshMessage;
+  }
+
+  async function requestManualRefresh(form) {
+    if (manualRefreshRunning) return;
+    manualRefreshRunning = true;
+    refreshMessage = "Refreshing Canvas in the background…";
+    renderManualRefresh();
+
+    const options = { headers: { Accept: "application/json" }, cache: "no-store" };
+    try {
+      let response = await fetch(form.action, { ...options, method: "POST" });
+      if (!response.ok) throw new Error("Could not start the refresh");
+      let { status } = await response.json();
+      while (status === "running") {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        response = await fetch(form.action, options);
+        if (!response.ok) throw new Error("Could not check the refresh");
+        ({ status } = await response.json());
+      }
+      if (status === "idle") throw new Error("The refresh status was lost");
+      refreshMessage = status === "succeeded"
+        ? "Canvas refresh complete."
+        : "Canvas refresh failed. Showing saved data.";
+      scheduleRefresh(0);
+    } catch (error) {
+      refreshMessage = "Could not confirm the Canvas refresh. Please try again.";
+    } finally {
+      manualRefreshRunning = false;
+      renderManualRefresh();
+    }
+  }
+
+  function scheduleRefresh(delay) {
+    window.clearTimeout(refreshTimer);
+    refreshTimer = window.setTimeout(refresh, delay);
   }
 
   function refreshBlocked() {
@@ -321,6 +364,14 @@ function startDashboardRefresh(content) {
   }
 
   async function refresh() {
+    if (refreshing) {
+      scheduleRefresh(retryInterval);
+      return;
+    }
+
+    refreshing = true;
+    // A manual refresh can request another read while this one is in progress.
+    refreshTimer = undefined;
     let delay = refreshInterval;
     try {
       if (refreshBlocked()) {
@@ -360,12 +411,19 @@ function startDashboardRefresh(content) {
     } catch (error) {
       console.warn("Unable to refresh the EmberGuide dashboard", error);
     } finally {
-      window.setTimeout(refresh, delay);
+      refreshing = false;
+      if (refreshTimer === undefined) scheduleRefresh(delay);
     }
   }
 
   content.addEventListener("submit", (event) => {
-    if (!event.defaultPrevented) submitting = true;
+    if (event.defaultPrevented) return;
+    if (event.target.matches(".refresh-form")) {
+      event.preventDefault();
+      requestManualRefresh(event.target);
+    } else {
+      submitting = true;
+    }
   });
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) submitting = false;
@@ -373,7 +431,7 @@ function startDashboardRefresh(content) {
 
   initializeContent();
   if (!content.hasAttribute("data-refresh-disabled")) {
-    window.setTimeout(refresh, refreshInterval);
+    scheduleRefresh(refreshInterval);
   }
 }
 

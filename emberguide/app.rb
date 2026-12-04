@@ -527,22 +527,42 @@ rescue StandardError => e
 end
 
 server.mount_proc "/refresh" do |request, response|
-  unless request.request_method == "POST"
+  wants_json = request["Accept"].to_s.include?("application/json")
+  case request.request_method
+  when "POST"
+    state = request_manual_refresh do
+      if DEMO_MODE
+        initialize_dashboard_data
+        true
+      else
+        refresh_dashboard
+      end
+    end
+    unless wants_json
+      response.status = 303
+      response["Location"] = "/"
+      response.body = ""
+      next
+    end
+    response.status = 202
+  when "GET"
+    unless wants_json
+      response.status = 405
+      response["Allow"] = "POST"
+      response.body = "Method not allowed"
+      next
+    end
+    state = manual_refresh_status
+  else
     response.status = 405
-    response["Allow"] = "POST"
+    response["Allow"] = "GET, POST"
     response.body = "Method not allowed"
     next
   end
 
-  if DEMO_MODE
-    initialize_dashboard_data
-  else
-    refresh_dashboard
-  end
-
-  response.status = 303
-  response["Location"] = "/"
-  response.body = ""
+  response["Content-Type"] = "application/json"
+  response["Cache-Control"] = "no-store"
+  response.body = JSON.generate(status: state)
 end
 
 # ============================================================

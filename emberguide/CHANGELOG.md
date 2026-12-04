@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.4
+
+- Run manual Canvas refreshes in the background so the dashboard stays usable.
+- Show refresh progress and the result. Apply updated data when the dashboard is idle and preserve any open edits.
+
 ## 1.17.3
 
 - Update the dashboard in place every five minutes from the latest saved Canvas data.

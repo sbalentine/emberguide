@@ -21,6 +21,8 @@ $last_successful_update = nil
 $last_refresh_error = nil
 $data_mutex = Mutex.new
 $refresh_mutex = Mutex.new
+$manual_refresh_mutex = Mutex.new
+$manual_refresh_status = "idle"
 
 # ============================================================
 # Fetch Canvas Data
@@ -236,6 +238,7 @@ def refresh_dashboard
       )
     end
   end
+  true
 
 rescue => e
   puts(
@@ -246,6 +249,7 @@ rescue => e
   $data_mutex.synchronize do
     $last_refresh_error = e.message
   end
+  false
 end
 
 # ============================================================
@@ -275,6 +279,29 @@ end
 # ============================================================
 # Background Refresh
 # ============================================================
+
+def manual_refresh_status
+  $manual_refresh_mutex.synchronize { $manual_refresh_status }
+end
+
+def request_manual_refresh(&refresh)
+  $manual_refresh_mutex.synchronize do
+    return "running" if $manual_refresh_status == "running"
+
+    $manual_refresh_status = "running"
+    Thread.new do
+      result = "failed"
+      begin
+        result = "succeeded" if refresh.call
+      rescue StandardError => e
+        warn "Manual Canvas refresh failed: #{e.class}: #{e.message}"
+      ensure
+        $manual_refresh_mutex.synchronize { $manual_refresh_status = result }
+      end
+    end
+    "running"
+  end
+end
 
 def start_refresh_thread
   Thread.new do

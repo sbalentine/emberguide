@@ -870,6 +870,16 @@ a:hover {
   display: flex;
 }
 
+.refresh-status {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.refresh-status:empty {
+  margin: 0;
+}
+
 .refresh-spinner {
   flex: 0 0 14px;
   width: 14px;
