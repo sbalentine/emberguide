@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.3
+
+- Update the dashboard in place every five minutes from the latest saved Canvas data.
+- Defer updates while an editor is open, a to-do draft has unsaved changes, or a form is submitting.
+- Preserve expanded next actions and grade lists across background updates.
+
 ## 1.17.2
 
 - Give Spark automatic grade categorization the normal 120-second response timeout instead of cutting requests off after 30 seconds.

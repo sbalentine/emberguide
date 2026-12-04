@@ -1698,6 +1698,13 @@ end
 # Navigation JavaScript
 # ============================================================
 
+server.mount_proc "/dashboard.js" do |_request, response|
+  response.status = 200
+  response["Content-Type"] = "text/javascript; charset=utf-8"
+  response["Cache-Control"] = "no-cache"
+  response.body = File.read(File.join(APP_ROOT, "public", "dashboard.js"))
+end
+
 server.mount_proc "/modules.js" do |_request, response|
   response.status = 200
   response["Content-Type"] = "text/javascript; charset=utf-8"
