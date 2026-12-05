@@ -83,7 +83,9 @@ function initializeDashboard(content, visibleGradeCounts) {
         data: {
           datasets: [{
             label: course.label,
-            data: course.points,
+            // Keep extra-credit totals in the tooltip and plot them within the A band.
+            data: course.points.map((point) => ({ ...point, plotY: Math.min(point.y, 100) })),
+            parsing: { yAxisKey: "plotY" },
             borderColor: color,
             backgroundColor: color,
             borderWidth: 2.5,

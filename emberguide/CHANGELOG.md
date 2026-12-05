@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.5
+
+- Keep grade trend points within the A band when extra credit raises the course grade above 100%. The chart tooltip and course summary still show the actual percentage.
+
 ## 1.17.4
 
 - Run manual Canvas refreshes in the background so the dashboard stays usable.
