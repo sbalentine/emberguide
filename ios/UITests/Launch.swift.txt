@@ -1,0 +1,15 @@
+        if CommandLine.arguments.contains("syntheticDaily") { NotificationPresenter.shared.openDaily = true }
+        if CommandLine.arguments.contains("syntheticGrade"), let login = try? CanvasRefresh.store.vault.load(), var sample = try? CanvasRefresh.store.restore(login) {
+            let event = GradeUpdate(course:1,assignment:2,before:"score-1.0",after:"score-0.0",detected:Date())
+            sample.gradeUpdates = [event]
+            sample.alerts = AlertOptions(grades:true,inbox:true)
+            try? JSONEncoder().encode(sample).write(to:CanvasRefresh.store.file(login))
+            NotificationPresenter.shared.target = event.id
+        }
+        if CommandLine.arguments.contains("syntheticTap"), let login = try? CanvasRefresh.store.vault.load(), let sample = try? CanvasRefresh.store.restore(login) {
+            NotificationPresenter.shared.target = sample.messages?.first?.id
+        }
+        if CommandLine.arguments.contains("testSparkHistory"), let login = try? CanvasRefresh.store.vault.load(), var sample = try? CanvasRefresh.store.restore(login) {
+            sample.sparkHistory = [SparkEntry(question:"Plan my week",answer:"Finish your lab first.")]
+            try? JSONEncoder().encode(sample).write(to:CanvasRefresh.store.file(login))
+        }

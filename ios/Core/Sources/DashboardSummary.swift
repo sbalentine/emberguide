@@ -26,6 +26,9 @@ public struct DashboardSummary: Encodable {
         public let id, name, icon, letter: String
         public let percent: Double
         public let rows: [Row]
+        public var gradeBadge: String {
+            GradeBadgeText.text(percent: GradeNumber.text(percent), letter: letter, label: nil) ?? letter
+        }
     }
     public let cards: [Card]
     public let reviewIDs: [String]
@@ -94,7 +97,10 @@ public struct DashboardSummary: Encodable {
             let sub = cache.submissions[String(a.courseId)]?[String(a.id)]
             let status = SubmissionLabel.status(sub?.missing == true, sub?.score, sub?.late == true, sub?.workflowState, sub?.submittedAt != nil)
             if status == "not-submitted" || status == "missing-status" {
-                work.append(["name": a.name, "course":course, "due":formatter.string(from:due)])
+                var item = ["name": a.name, "course":course, "due":formatter.string(from:due)]
+                // Demo descriptions are plain text. Keep empty saved descriptions distinct from absent ones.
+                item["instructions"] = a.description
+                work.append(item)
             }
         }
         let now = cache.updatedAt ?? Date()

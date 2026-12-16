@@ -10,9 +10,8 @@ public enum CalendarBlocks {
                     sections.append(block)
                 }
                 current = nil
-            } else if var block = current {
-                block.append(line)
-                current = block
+            } else {
+                current?.append(line)
             }
         }
         return sections

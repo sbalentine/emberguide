@@ -1,0 +1,385 @@
+import XCTest
+final class DisclosureTests:XCTestCase {
+    func testFeedback() {
+        let app = XCUIApplication()
+        app.launch()
+        let feedback = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Assignment feedback'")).firstMatch
+        guard feedback.waitForExistence(timeout:12) else { XCTFail(app.debugDescription); return }
+        feedback.tap()
+        if app.buttons["Sync feedback"].waitForExistence(timeout:3) { app.buttons["Sync feedback"].tap() }
+        let message = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Excellent experiment'")).firstMatch
+        guard message.waitForExistence(timeout:8) else { XCTFail(app.debugDescription); return }
+        message.tap()
+        XCTAssertTrue(app.staticTexts["Excellent experiment"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["Science lab"].exists)
+        app.buttons["Close feedback"].tap()
+        app.buttons["Assignment calendar"].tap()
+        guard app.buttons.matching(NSPredicate(format:"label CONTAINS 'All classes'")).firstMatch.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        let add = app.buttons["Add school date"]
+        if add.exists {
+            if !add.isHittable { app.swipeUp() }
+            add.tap()
+            let field = app.alerts.textFields.firstMatch
+            field.tap()
+            field.typeText("Field trip")
+            app.alerts.buttons["Save"].tap()
+        }
+        XCTAssertTrue(app.buttons["Field trip"].waitForExistence(timeout:4))
+        app.terminate()
+        app.launchArguments = ["syntheticTap"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Excellent experiment"].waitForExistence(timeout:10))
+    }
+    func testLocalWork() {
+        let app = XCUIApplication()
+        app.launch()
+        let science = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(science.waitForExistence(timeout:12))
+        science.tap()
+        let add = app.buttons["Add local assignment"]
+        if !add.isHittable { app.swipeUp() }
+        add.tap()
+        let name = app.textFields["Assignment name"]
+        guard name.waitForExistence(timeout:4) else { XCTFail(app.debugDescription); return }
+        name.tap()
+        name.typeText("Extra project")
+        let grade = app.textFields["Local score"]
+        if !grade.isHittable { app.swipeUp() }
+        grade.tap()
+        grade.typeText("9.25")
+        app.buttons["Save"].tap()
+        let item = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Extra project'")).firstMatch
+        app.swipeUp()
+        guard item.waitForExistence(timeout:4) else { XCTFail(app.debugDescription); return }
+        item.tap()
+        app.buttons["Edit local assignment"].tap()
+        XCTAssertEqual(grade.value as? String,"9.25")
+        app.buttons["Delete assignment"].tap()
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(item.waitForNonExistence(timeout:5))
+    }
+    func testModules() {
+        let app = XCUIApplication()
+        app.launch()
+        let science = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(science.waitForExistence(timeout:12))
+        science.tap()
+        app.buttons["Class modules"].tap()
+        let lab = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Science lab'")).firstMatch
+        guard lab.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        lab.tap()
+        XCTAssertTrue(app.staticTexts["Instructions"].waitForExistence(timeout:5))
+        lab.tap()
+        app.buttons["Lab instructions"].tap()
+        XCTAssertTrue(app.staticTexts["Measure the water temperature."].waitForExistence(timeout:6))
+    }
+}
+
+extension DisclosureTests {
+    func testGradeChangeRoute() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["Assignment calendar"].waitForExistence(timeout:10))
+        app.terminate()
+        app.launchArguments = ["syntheticGrade"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["1 → 0"].waitForExistence(timeout:12))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Science lab'")).firstMatch.exists)
+    }
+}
+extension DisclosureTests {
+    func testAdjustment() {
+        let app = XCUIApplication()
+        app.launch()
+        let card = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout:12))
+        XCTAssertTrue(card.label.contains("42.5%"),card.label)
+        func expand() {
+            card.tap()
+            app.swipeUp()
+            let lab = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science lab'")).firstMatch
+            XCTAssertTrue(lab.waitForExistence(timeout:4))
+            lab.tap()
+        }
+        expand()
+        app.buttons["Change grade"].tap()
+        let entry = app.textFields["Earned points"]
+        entry.tap()
+        entry.typeText("20")
+        app.buttons["Save score"].tap()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(card.waitForExistence(timeout:12))
+        XCTAssertTrue(card.label.contains("92.5%"),card.label)
+        XCTAssertTrue(card.label.contains("Adjusted"),card.label)
+        expand()
+        app.buttons["Ignore for grading"].tap()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(card.waitForExistence(timeout:12))
+        XCTAssertTrue(card.label.contains("85%"),card.label)
+        expand()
+        app.buttons["Include in grading"].tap()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(card.waitForExistence(timeout:12))
+        XCTAssertTrue(card.label.contains("42.5%"),card.label)
+    }
+}
+
+extension DisclosureTests {
+    func testAchievements() {
+        let app = XCUIApplication()
+        func open() {
+            app.launch()
+            let menu = app.buttons["Jump to section"]
+            XCTAssertTrue(menu.waitForExistence(timeout:12))
+            menu.tap()
+            app.buttons["Achievements"].tap()
+        }
+        open()
+        let control = app.steppers["Strong score target"]
+        guard control.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        let before = control.label
+        guard control.buttons.count == 2 else { XCTFail(control.debugDescription); return }
+        let plus = control.buttons.element(boundBy:1)
+        let minus = control.buttons.element(boundBy:0)
+        plus.tap()
+        let changed = control.label
+        XCTAssertNotEqual(changed,before)
+        app.terminate()
+        open()
+        XCTAssertTrue(control.waitForExistence(timeout:6))
+        XCTAssertEqual(control.label,changed)
+        minus.tap()
+        XCTAssertEqual(control.label,before)
+        if app.buttons["Set school year"].exists { app.buttons["Set school year"].tap() }
+        else { app.buttons["Edit school year"].tap() }
+        let save = app.buttons["Save"]
+        guard save.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        save.tap()
+        XCTAssertTrue(app.buttons["Edit school year"].waitForExistence(timeout:5))
+        let history = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Badge history'")).firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout:5))
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["Clear Slate"].waitForExistence(timeout:5))
+        app.swipeDown()
+        history.tap()
+        XCTAssertTrue(app.navigationBars["Badge history"].waitForExistence(timeout:5))
+    }
+}
+
+extension DisclosureTests {
+    func testCalendarImport() {
+        let app = XCUIApplication()
+        app.launchArguments = ["testCalendarFile"]
+        app.launch()
+        let calendar = app.buttons["Assignment calendar"]
+        XCTAssertTrue(calendar.waitForExistence(timeout:12))
+        calendar.tap()
+        app.swipeUp()
+        let button = app.buttons["Import school calendar"]
+        if button.exists { button.tap() } else { app.buttons["Replace imported calendar"].tap() }
+        XCTAssertTrue(app.staticTexts["2027-03-15"].waitForExistence(timeout:6))
+        XCTAssertEqual(app.staticTexts.matching(identifier:"Robotics club").count,3)
+        app.buttons["Import all"].tap()
+        let browse = app.buttons["Browse school dates"]
+        guard browse.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        browse.tap()
+        let result = app.buttons.matching(NSPredicate(format:"label CONTAINS '2027-03-15'")).firstMatch
+        guard result.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        result.tap()
+        XCTAssertTrue(app.staticTexts["Robotics club"].waitForExistence(timeout:6))
+    }
+}
+
+extension DisclosureTests {
+    func testLocalClasses() {
+        let app = XCUIApplication()
+        app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:12))
+        settings.tap()
+        let local = app.buttons["Local classes"]
+        if !local.isHittable { app.swipeUp() }
+        guard local.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        local.tap()
+        let field = app.textFields["Class name"]
+        field.tap()
+        let title = "Art " + String(UUID().uuidString.prefix(5))
+        field.typeText(title)
+        app.buttons["Create"].tap()
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout:5))
+        app.terminate()
+        app.launch()
+        let tile = app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@",title)).firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout:12))
+        if !tile.isHittable { app.swipeUp() }
+        guard tile.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        tile.tap()
+        XCTAssertTrue(app.buttons["Add local assignment"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["Class modules"].exists)
+    }
+}
+
+extension DisclosureTests {
+    func testSparkHistory() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["Spark"].waitForExistence(timeout:12))
+        app.terminate()
+        app.launchArguments = ["testSparkHistory"]
+        app.launch()
+        let spark = app.buttons["Spark"]
+        XCTAssertTrue(spark.waitForExistence(timeout:12))
+        spark.tap()
+        app.buttons["Saved answers"].tap()
+        let match = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Plan my week'")).firstMatch
+        guard match.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        match.tap()
+        XCTAssertTrue(app.staticTexts["Finish your lab first."].waitForExistence(timeout:5))
+        app.buttons["Reuse Question"].tap()
+        XCTAssertTrue(app.buttons["Saved answers"].waitForExistence(timeout:5))
+        app.buttons["Saved answers"].tap()
+        app.buttons["Clear All"].tap()
+        app.buttons.matching(identifier:"Clear All").allElementsBoundByIndex.last?.tap()
+        XCTAssertTrue(app.staticTexts["No saved questions"].waitForExistence(timeout:6))
+    }
+}
+
+extension DisclosureTests {
+    func testRecovery() {
+        let app = XCUIApplication()
+        app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:12))
+        settings.tap()
+        let points = app.buttons["Recovery points"]
+        if !points.isHittable { app.swipeUp() }
+        points.tap()
+        let create = app.buttons["Create Recovery Point"]
+        XCTAssertTrue(create.waitForExistence(timeout:5))
+        XCTAssertTrue(create.wait(for:\.isHittable,toEqual:true,timeout:5))
+        create.tap()
+        let restore = app.buttons.matching(identifier:"Restore…").firstMatch
+        guard restore.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        restore.tap()
+        app.alerts.buttons["Cancel"].tap()
+        restore.tap()
+        app.alerts.buttons["Restore"].tap()
+        XCTAssertTrue(app.alerts["Local data restored"].waitForExistence(timeout:6))
+        app.alerts.buttons["OK"].tap()
+        app.buttons.matching(identifier:"Delete…").firstMatch.tap()
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout:4))
+    }
+}
+
+extension DisclosureTests {
+    func testDailyBrief() {
+        let app = XCUIApplication()
+        app.launch()
+        let menu = app.buttons["Jump to section"]
+        XCTAssertTrue(menu.waitForExistence(timeout:12))
+        menu.tap()
+        app.buttons["Daily summary"].tap()
+        let lab = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Science lab'")).firstMatch
+        guard lab.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        lab.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Points possible'")).firstMatch.waitForExistence(timeout:4))
+        app.buttons["Reminder"].tap()
+        let toggle = app.switches["Daily reminder"]
+        XCTAssertTrue(toggle.waitForExistence(timeout:5))
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.94,dy:0.5)).tap()
+        if !app.staticTexts["Local time"].waitForExistence(timeout:4) { XCTFail(app.debugDescription) }
+        app.terminate()
+        app.launchArguments = ["syntheticDaily"]
+        app.launch()
+        XCTAssertTrue(lab.waitForExistence(timeout:10))
+        XCTAssertTrue(app.buttons["Reminder"].exists)
+    }
+}
+
+extension DisclosureTests {
+    func testThread() {
+        let app = XCUIApplication()
+        app.launchArguments = ["fixtureThread"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Spark"].waitForExistence(timeout:12))
+        app.buttons["Spark"].tap()
+        let ask = app.buttons["Ask Spark"]
+        XCTAssertTrue(ask.waitForExistence(timeout:6))
+        ask.tap()
+        XCTAssertTrue(app.staticTexts["Start with the lab."].waitForExistence(timeout:5))
+        let field = app.textFields.firstMatch
+        if !field.isHittable { app.swipeUp() }
+        field.tap()
+        field.typeText("What next?")
+        if !ask.isHittable { app.swipeUp() }
+        ask.tap()
+        guard app.staticTexts["Next, check the essay."].waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        let reset = app.buttons["New conversation"]
+        if !reset.isHittable { app.swipeUp() }
+        reset.tap()
+        XCTAssertFalse(app.staticTexts["Start with the lab."].exists)
+    }
+
+    func testTransfer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["fixtureBackup"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout:12))
+        app.buttons["Settings"].tap()
+        let points = app.buttons["Recovery points"]
+        if !points.isHittable { app.swipeUp() }
+        points.tap()
+        let transfer = app.buttons["Portable backup"]
+        guard transfer.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        transfer.tap()
+        app.buttons["Prepare encrypted backup"].tap()
+        XCTAssertTrue(app.buttons["Copy recovery key"].waitForExistence(timeout:4))
+        let choose = app.buttons["Choose backup file"]
+        if !choose.isHittable { app.swipeUp() }
+        choose.tap()
+        app.swipeUp()
+        app.buttons["Preview backup"].tap()
+        app.swipeUp()
+        app.buttons["Restore backup…"].tap()
+        app.alerts.buttons["Restore"].tap()
+        XCTAssertTrue(app.alerts.staticTexts["Backup restored. A recovery point was saved."].waitForExistence(timeout:5))
+    }
+}
+
+extension DisclosureTests {
+    func testSubscribe() {
+        let app = XCUIApplication()
+        app.launch()
+        let calendar = app.buttons["Assignment calendar"]
+        XCTAssertTrue(calendar.waitForExistence(timeout:12))
+        calendar.tap()
+        app.swipeUp()
+        app.buttons["Subscribe to calendar"].tap()
+        let field = app.alerts.secureTextFields.firstMatch
+        field.tap()
+        field.typeText("https://example.invalid/school.ics")
+        app.alerts.buttons["Preview"].tap()
+        XCTAssertTrue(app.staticTexts["Assembly"].waitForExistence(timeout:6))
+        app.buttons["Import all"].tap()
+        XCTAssertTrue(app.buttons["Unsubscribe and remove dates"].waitForExistence(timeout:5))
+    }
+}
+
+extension DisclosureTests {
+    func testAttachment() {
+        let app = XCUIApplication()
+        app.launch()
+        let science = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(science.waitForExistence(timeout:12))
+        science.tap()
+        app.buttons["Class modules"].tap()
+        let file = app.buttons["Lab notes"]
+        XCTAssertTrue(file.waitForExistence(timeout:6))
+        file.tap()
+        guard app.staticTexts["Lab handout."].waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+    }
+}
