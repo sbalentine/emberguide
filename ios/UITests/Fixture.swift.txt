@@ -1,5 +1,5 @@
 private struct FixtureVault: Vault {
-    func load() throws -> Login? { Login(origin:"https://example.invalid",token:UUID().uuidString,expiry:nil,account:1,slot:UUID(uuidString:"00000000-0000-0000-0000-000000000031")!,background:false) }
+    func load() throws -> Login? { Login(origin:"https://example.invalid",token:UUID().uuidString,expiry:nil,account:1,slot:UUID(uuidString:ProcessInfo.processInfo.environment["FIXTURE_SLOT"] ?? "00000000-0000-0000-0000-000000000031")!,background:false) }
     func save(_ login:Login?) throws {}
 }
 private struct FixtureTransport: CanvasTransport {

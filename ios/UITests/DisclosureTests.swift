@@ -250,6 +250,7 @@ extension DisclosureTests {
 extension DisclosureTests {
     func testRecovery() {
         let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
         app.launch()
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout:12))
@@ -326,6 +327,7 @@ extension DisclosureTests {
 
     func testTransfer() {
         let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
         app.launchArguments = ["fixtureBackup"]
         app.launch()
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout:12))
