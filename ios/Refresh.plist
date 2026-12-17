@@ -2,13 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CKSharingSupported</key><true/>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.scottbalentine.emberguide.preview.canvas</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).canvas</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+        <string>remote-notification</string>
 	</array>
 </dict>
 </plist>

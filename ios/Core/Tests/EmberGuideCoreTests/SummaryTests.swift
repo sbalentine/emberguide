@@ -14,7 +14,7 @@ final class SummaryTests: XCTestCase {
         XCTAssertEqual(summary.nextWork.first?["priority"],"2")
         XCTAssertEqual(summary.reviewIDs.count,3)
         XCTAssertEqual(Set(summary.reviewIDs),Set(summary.reviewKeys.map { String($0.split(separator:":")[0]) }))
-        XCTAssertEqual(summary.greeting,"Good evening, Emberlynn!")
+        XCTAssertEqual(summary.greeting,"Good evening, Avery!")
         XCTAssertEqual(summary.extraWork.compactMap { $0["name"] },["Practice C Major Scale"])
     }
 

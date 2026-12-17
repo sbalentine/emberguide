@@ -11,15 +11,22 @@
 		C9ABFC6AC04A3B22AF53164A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C9A7B411D4E5CCC671FA7321 /* PrivacyInfo.xcprivacy */; };
 		691F0B3CCB437C98FD86F7CA /* Preview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75B859D64FB9CC357D2A5DAE /* Preview.swift */; };
 		A11F0B3CCB437C98FD86F7CA /* Canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B859D64FB9CC357D2A5DAE /* Canvas.swift */; };
+		FE110B3CCB437C98FD86F7CA /* SparkTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */; };
+		FD110B3CCB437C98FD86F7CA /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD1859D64FB9CC357D2A5DAE /* Workspace.swift */; };
+		FC110B3CCB437C98FD86F7CA /* FamilySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */; };
 		A485B52449283B282043F13A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C34DFEE986C2F8F27510E12E /* Foundation.framework */; };
 		A61F739587508C001FAC4365 /* EmberGuideCore in Frameworks */ = {isa = PBXBuildFile; productRef = 6D16B6AA808501C719D34AC4 /* EmberGuideCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		10C00DABAA560234A6000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		21B7B411D4E5CCC671FA7321 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C9A7B411D4E5CCC671FA7321 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		75B859D64FB9CC357D2A5DAE /* Preview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Preview.swift; sourceTree = "<group>"; };
 		A1B859D64FB9CC357D2A5DAE /* Canvas.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/Canvas.swift; sourceTree = "<group>"; };
+		FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/SparkTools.swift; sourceTree = "<group>"; };
+		FD1859D64FB9CC357D2A5DAE /* Workspace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/Workspace.swift; sourceTree = "<group>"; };
+		FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FamilySync.swift; sourceTree = "<group>"; };
 		88F7BA8C826B7F61012FC5E2 /* EmberGuide.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EmberGuide.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C34DFEE986C2F8F27510E12E /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 /* End PBXFileReference section */
@@ -50,8 +57,12 @@
 			children = (
 				97B8EA4AD34303018C2D8687 /* Products */,
 				D773609C786EFF148CD8ABEA /* Frameworks */,
+				10C00DABAA560234A6000001 /* Signing.xcconfig */,
 				75B859D64FB9CC357D2A5DAE /* Preview.swift */,
 				A1B859D64FB9CC357D2A5DAE /* Canvas.swift */,
+				FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */,
+				FD1859D64FB9CC357D2A5DAE /* Workspace.swift */,
+				FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */,
 				21B7B411D4E5CCC671FA7321 /* Assets.xcassets */,
 				C9A7B411D4E5CCC671FA7321 /* PrivacyInfo.xcprivacy */,
 			);
@@ -147,6 +158,9 @@
 			files = (
 				691F0B3CCB437C98FD86F7CA /* Preview.swift in Sources */,
 				A11F0B3CCB437C98FD86F7CA /* Canvas.swift in Sources */,
+				FE110B3CCB437C98FD86F7CA /* SparkTools.swift in Sources */,
+				FD110B3CCB437C98FD86F7CA /* Workspace.swift in Sources */,
+				FC110B3CCB437C98FD86F7CA /* FamilySync.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -155,13 +169,14 @@
 /* Begin XCBuildConfiguration section */
 		297EA8CD8701C52BC6BCBEC1 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 10C00DABAA560234A6000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
-				DEVELOPMENT_TEAM = 9HZWZ4Z68Y;
+				CURRENT_PROJECT_VERSION = 13;
+				CODE_SIGN_ENTITLEMENTS = EmberGuide.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_FILE = Refresh.plist;
@@ -171,7 +186,6 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.preview;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -241,13 +255,14 @@
 		};
 		89C2D80D7CE2A7ABD31E5003 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 10C00DABAA560234A6000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
-				DEVELOPMENT_TEAM = 9HZWZ4Z68Y;
+				CURRENT_PROJECT_VERSION = 13;
+				CODE_SIGN_ENTITLEMENTS = EmberGuide.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_FILE = Refresh.plist;
@@ -257,7 +272,6 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.preview;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -267,13 +281,14 @@
 		};
 		CA77D80D7CE2A7ABD31E5003 /* InternalBeta */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 10C00DABAA560234A6000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
-				DEVELOPMENT_TEAM = 9HZWZ4Z68Y;
+				CURRENT_PROJECT_VERSION = 13;
+				CODE_SIGN_ENTITLEMENTS = EmberGuide.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_FILE = Refresh.plist;
@@ -283,7 +298,6 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.preview;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

@@ -11,6 +11,9 @@
 		532B4455318D706B6C66C3EF /* DisclosureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53CCA92507AC583890B1A9F2 /* DisclosureTests.swift */; };
 		691F0B3CCB437C98FD86F7CA /* Preview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75B859D64FB9CC357D2A5DAE /* Preview.swift */; };
 		A11F0B3CCB437C98FD86F7CA /* Canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B859D64FB9CC357D2A5DAE /* Canvas.swift */; };
+		FE110B3CCB437C98FD86F7CA /* SparkTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */; };
+		FD110B3CCB437C98FD86F7CA /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD1859D64FB9CC357D2A5DAE /* Workspace.swift */; };
+		FC110B3CCB437C98FD86F7CA /* FamilySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */; };
 		A485B52449283B282043F13A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C34DFEE986C2F8F27510E12E /* Foundation.framework */; };
 		A61F739587508C001FAC4365 /* EmberGuideCore in Frameworks */ = {isa = PBXBuildFile; productRef = 6D16B6AA808501C719D34AC4 /* EmberGuideCore */; };
 		C712120B96B0214A1619E9A4 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C34DFEE986C2F8F27510E12E /* Foundation.framework */; };
@@ -33,6 +36,9 @@
 		75B859D64FB9CC357D2A5DAE /* Preview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Preview.swift; sourceTree = "<group>"; };
 		88F7BA8C826B7F61012FC5E2 /* EmberGuide.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EmberGuide.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B859D64FB9CC357D2A5DAE /* Canvas.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/Canvas.swift; sourceTree = "<group>"; };
+		FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/SparkTools.swift; sourceTree = "<group>"; };
+		FD1859D64FB9CC357D2A5DAE /* Workspace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/Workspace.swift; sourceTree = "<group>"; };
+		FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FamilySync.swift; sourceTree = "<group>"; };
 		A74297C68D3149289062F1BB /* DisclosureTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DisclosureTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C34DFEE986C2F8F27510E12E /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		C9A7B411D4E5CCC671FA7321 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -74,6 +80,9 @@
 				D773609C786EFF148CD8ABEA /* Frameworks */,
 				75B859D64FB9CC357D2A5DAE /* Preview.swift */,
 				A1B859D64FB9CC357D2A5DAE /* Canvas.swift */,
+				FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */,
+				FD1859D64FB9CC357D2A5DAE /* Workspace.swift */,
+				FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */,
 				21B7B411D4E5CCC671FA7321 /* Assets.xcassets */,
 				C9A7B411D4E5CCC671FA7321 /* PrivacyInfo.xcprivacy */,
 				53CCA92507AC583890B1A9F2 /* DisclosureTests.swift */,
@@ -205,6 +214,9 @@
 			files = (
 				691F0B3CCB437C98FD86F7CA /* Preview.swift in Sources */,
 				A11F0B3CCB437C98FD86F7CA /* Canvas.swift in Sources */,
+				FE110B3CCB437C98FD86F7CA /* SparkTools.swift in Sources */,
+				FD110B3CCB437C98FD86F7CA /* Workspace.swift in Sources */,
+				FC110B3CCB437C98FD86F7CA /* FamilySync.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -236,7 +248,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.synthetic14;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.emberguide.synthetic14;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -310,7 +322,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.synthetic14.ui;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.emberguide.synthetic14.ui;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TEST_TARGET_NAME = EmberGuide;
@@ -334,7 +346,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.synthetic14;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.emberguide.synthetic14;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -348,7 +360,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.synthetic14.ui;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.emberguide.synthetic14.ui;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TEST_TARGET_NAME = EmberGuide;
@@ -480,7 +492,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.synthetic14;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.emberguide.synthetic14;
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PERSONAL_BETA";
 				SWIFT_VERSION = 5.0;
@@ -495,7 +507,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.scottbalentine.emberguide.synthetic14.ui;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.emberguide.synthetic14.ui;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TEST_TARGET_NAME = EmberGuide;

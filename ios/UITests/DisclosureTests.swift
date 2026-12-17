@@ -385,3 +385,144 @@ extension DisclosureTests {
         guard app.staticTexts["Lab handout."].waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
     }
 }
+
+extension DisclosureTests {
+    func testNewestAssignments() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        let science = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(science.waitForExistence(timeout:12))
+        science.tap()
+        app.buttons["Grade weights"].tap()
+        app.swipeUp()
+        func row(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format:"label CONTAINS %@", name)).firstMatch
+        }
+        let quiz = row("Locked quiz"), lab = row("Science lab"), notes = row("Field notes")
+        guard [quiz,lab,notes].allSatisfy({ $0.waitForExistence(timeout:3) && $0.isHittable }) else {
+            XCTFail(app.debugDescription)
+            return
+        }
+        XCTAssertLessThan(quiz.frame.minY, lab.frame.minY)
+        XCTAssertLessThan(lab.frame.minY, notes.frame.minY)
+    }
+}
+
+extension DisclosureTests {
+    func testSparkSources() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["Spark"].waitForExistence(timeout:15))
+        app.buttons["Spark"].tap()
+        let sources = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Search Spark sources'")).firstMatch
+        guard sources.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        sources.tap()
+        let filter = app.textFields["Class, assignment or feedback"]
+        guard filter.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        filter.tap()
+        filter.typeText("Field notes")
+        XCTAssertTrue(app.staticTexts["Field notes"].waitForExistence(timeout:4))
+    }
+
+    func testSparkLesson() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["Spark"].waitForExistence(timeout:15))
+        app.buttons["Spark"].tap()
+        let add = app.buttons["Add a Canvas lesson"]
+        guard add.waitForExistence(timeout:4) else { XCTFail(app.debugDescription); return }
+        add.tap()
+        app.buttons["Science"].tap()
+        let page = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Lab instructions'")).firstMatch
+        guard page.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        XCTAssertFalse(app.staticTexts["Next unit"].exists)
+        page.tap()
+        XCTAssertTrue(app.buttons["Remove Lab instructions"].waitForExistence(timeout:6))
+    }
+}
+
+extension DisclosureTests {
+    func testStudyTools() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["Spark"].waitForExistence(timeout:15))
+        app.buttons["Spark"].tap()
+        let tools = app.buttons["Study tools"]
+        if !tools.waitForExistence(timeout:4) || !tools.isHittable { app.swipeUp() }
+        guard tools.isHittable else { XCTFail(app.debugDescription); return }
+        tools.tap()
+        let practice = app.buttons["Practice · Science"]
+        guard practice.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        practice.tap()
+        app.buttons["Reveal answer"].tap()
+        XCTAssertTrue(app.staticTexts["temperature"].waitForExistence(timeout:4))
+        app.buttons["Got it"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH 'Practice complete'")).firstMatch.waitForExistence(timeout:4))
+    }
+}
+
+extension DisclosureTests {
+    func testSparkEvidence() {
+        let app = XCUIApplication()
+        app.launchArguments = ["fixtureThread"]
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["Spark"].waitForExistence(timeout:15))
+        app.buttons["Spark"].tap()
+        let ask = app.buttons["Ask Spark"]
+        XCTAssertTrue(ask.waitForExistence(timeout:6))
+        if !ask.isHittable { app.swipeUp() }
+        ask.tap()
+        let sources = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Sources used'")).firstMatch
+        guard sources.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        sources.tap()
+        let lab = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Science lab'")).firstMatch
+        guard lab.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+        lab.tap()
+        guard app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Bring a notebook'")).firstMatch.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }
+    }
+}
+
+extension DisclosureTests {
+    func testWeeklyReport() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["Jump to section"].waitForExistence(timeout:15))
+        app.buttons["Jump to section"].tap()
+        app.buttons["Weekly report"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Science lab'")).firstMatch.waitForExistence(timeout:5))
+        app.buttons["Reminder"].tap()
+        let toggle = app.switches["Weekly reminder"]
+        XCTAssertTrue(toggle.waitForExistence(timeout:5))
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.94,dy:0.5)).tap()
+        XCTAssertTrue(app.staticTexts["Local time"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Weekday'")).firstMatch.exists)
+    }
+}
+
+extension DisclosureTests {
+    func testAutomaticRecovery() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:12))
+        settings.tap()
+        let points = app.buttons["Recovery points"]
+        if !points.isHittable { app.swipeUp() }
+        points.tap()
+        let toggle = app.switches["Automatic recovery"]
+        XCTAssertTrue(toggle.waitForExistence(timeout:6))
+        let control = toggle.coordinate(withNormalizedOffset:CGVector(dx:0.94,dy:0.5))
+        control.tap()
+        XCTAssertTrue(app.buttons["Restore…"].waitForExistence(timeout:5))
+        control.tap()
+        XCTAssertTrue(app.staticTexts["Automatic · paused"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Restore…"].exists)
+    }
+}

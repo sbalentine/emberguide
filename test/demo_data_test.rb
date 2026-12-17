@@ -12,8 +12,8 @@ class DemoDataTest < Minitest::Test
     cache = demo_cache
     serialized = JSON.generate(cache)
 
-    assert_equal "Emberlynn", cache.dig("profile", "name")
-    assert_equal "Emberlynn", cache.dig("profile", "short_name")
+    assert_equal "Avery", cache.dig("profile", "name")
+    assert_equal "Avery", cache.dig("profile", "short_name")
     assert_operator cache.fetch("courses").length, :>=, 5
     assert_operator cache.fetch("grades").length, :>=, 20
     assert_operator cache.fetch("upcoming").length, :>=, 1
