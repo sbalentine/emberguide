@@ -1,6 +1,32 @@
 #if DEBUG || PERSONAL_BETA
   import Foundation
   import CryptoKit
+  import CloudKit
+
+  enum FamilyAccount {
+    // A new engine may announce the already verified account as its first sign-in.
+    static func canResume(_ event: CKSyncEngine.Event.AccountChange.ChangeType, verified: String?) -> Bool {
+      guard case .signIn(let current) = event, let verified else { return false }
+      return current.recordName == verified
+    }
+  }
+
+  enum CloudIssue {
+    static func message(_ error: Error) -> String? {
+      guard let ck = error as? CKError else { return nil }
+      let code = ck.partialErrorsByItemID?.values.compactMap { ($0 as? CKError)?.code }
+        .first(where: { $0 != .batchRequestFailed }) ?? ck.code
+      switch code {
+      case .notAuthenticated: return "Check your iCloud sign-in and allow EmberGuide to use iCloud."
+      case .quotaExceeded: return "Your iCloud storage is full."
+      case .networkUnavailable, .networkFailure: return "Can’t reach iCloud. Check your connection."
+      case .invalidArguments, .serverRejectedRequest, .badContainer, .missingEntitlement:
+        return "iCloud rejected the request (CloudKit \(code.rawValue)). Check the app’s CloudKit configuration."
+      case .permissionFailure: return "iCloud denied access. Check your account and sharing permissions."
+      default: return "CloudKit error \(code.rawValue)."
+      }
+    }
+  }
 
   // Only these recovery fields can cross the device boundary. Never serialize Login or SchoolSnapshot.
   typealias WorkspaceRows = [String: Data]

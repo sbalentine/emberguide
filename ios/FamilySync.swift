@@ -13,6 +13,8 @@
     @Published var engine: CKSyncEngine?
     private var store: PersonalStore!
     private var slot: UUID!
+    private var verifiedAccount: String?
+    private var eventFailure: String?
     private var zone: CKRecordZone.ID!
     private var url: URL!
     private var defaultsKey: String { "family." + slot.uuidString }
@@ -23,6 +25,8 @@
     func stop() {
       if let previous = engine { Task { await previous.cancelOperations() } }
       engine = nil
+      verifiedAccount = nil
+      eventFailure = nil
       journal = WorkspaceJournal()
       zone = nil
       share = nil
@@ -52,6 +56,8 @@
           enable || invite != nil
             || (prior != nil && !defaults.bool(forKey: defaultsKey + ".paused"))
         else { return }
+        eventFailure = nil
+        status = "Checking iCloud account…"
         let id = RestorePoint(try store.restore(login)).workspaceID
         let name = "Family-" + id
         let user = try await container.userRecordID().recordName
@@ -60,6 +66,7 @@
           status = "Paused. Return to the original iCloud account."
           return
         }
+        status = "Opening family workspace…"
         var ownerName = prior?.last ?? CKCurrentUserDefaultName
         if let invite {
           guard invite.share.recordID.zoneID.zoneName == name,
@@ -104,6 +111,7 @@
           guard try store.vault.load()?.slot == login.slot else { throw SyncIssue.changed }
           defaults.set(false, forKey: defaultsKey + ".paused")
           defaults.set([user, ownerName], forKey: defaultsKey)
+          verifiedAccount = user
           engine = CKSyncEngine(
             .init(database: database, stateSerialization: state, delegate: self))
           UIApplication.shared.registerForRemoteNotifications()
@@ -116,10 +124,13 @@
         try apply()
         try await engine.sendChanges()
         guard engine === self.engine else { return }
+        if let eventFailure { status = eventFailure; return }
         status =
           journal.pending.isEmpty
           ? "Synced at " + Date().formatted(date: .omitted, time: .shortened) : "Changes pending"
-      } catch { status = "Sync paused. Check iCloud, network and Canvas account. Retry to sync." }
+      } catch {
+        status = eventFailure ?? CloudIssue.message(error) ?? "Sync paused. Check your Canvas account and local storage."
+      }
     }
     private func persist() throws {
       try JSONEncoder().encode(journal).write(to: url, options: [.atomic, .completeFileProtection])
@@ -181,9 +192,15 @@
       guard syncEngine === engine else { return }
       do {
         switch event {
-        case .accountChange:
-          stop()
-          status = "iCloud account changed. Sync paused."
+        case .accountChange(let change):
+          guard FamilyAccount.canResume(change.changeType, verified: verifiedAccount) else {
+            stop()
+            status = "iCloud account changed. Sync paused."
+            return
+          }
+          // Account events can clear pending engine operations. Requeue the
+          // durable edits only for the account we just verified.
+          try capture()
         case .stateUpdate(let update):
           journal.engineState = try JSONEncoder().encode(update.stateSerialization)
           try persist()
@@ -207,21 +224,28 @@
         case .didFetchChanges: try apply()
         case .sentRecordZoneChanges(let sent):
           for record in sent.savedRecords { journal.pending.remove(record.recordID.recordName) }
-          for failure in sent.failedRecordSaves where failure.error.code == .serverRecordChanged {
-            if let remote = failure.error.serverRecord,
+          for failure in sent.failedRecordSaves {
+            if failure.error.code == .serverRecordChanged, let remote = failure.error.serverRecord,
               remote["payload"] as? Data == failure.record["payload"] as? Data
             {
               journal.pending.remove(failure.record.recordID.recordName)
               syncEngine.state.remove(pendingRecordZoneChanges: [
                 .saveRecord(failure.record.recordID)
               ])
+            } else {
+              eventFailure = CloudIssue.message(failure.error)
             }
           }
           try persist()
-          status = journal.pending.isEmpty ? "Synced" : "Changes pending"
+          if journal.pending.isEmpty { eventFailure = nil }
+          status = eventFailure ?? (journal.pending.isEmpty ? "Synced" : "Changes pending")
         default: break
         }
-      } catch { status = "Couldn’t apply changes. Check recovery points and retry." }
+      } catch {
+        let failure = CloudIssue.message(error) ?? "Couldn’t apply changes. Check recovery points and retry."
+        eventFailure = failure
+        status = failure
+      }
     }
     func nextRecordZoneChangeBatch(
       _ context: CKSyncEngine.SendChangesContext, syncEngine: CKSyncEngine
@@ -296,7 +320,10 @@
     @State private var selected: RestorePoint?
     var body: some View {
       Section("iCloud & family") {
-        Text(sync.status).font(.footnote)
+        HStack {
+          if sync.busy { ProgressView() }
+          Text(sync.status).font(.footnote)
+        }
         if sync.engine == nil {
           Button("Enable iCloud and merge local work") {
             Task { await sync.connect(store, enable: true) }

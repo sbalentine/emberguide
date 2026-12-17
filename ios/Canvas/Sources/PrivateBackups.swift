@@ -277,13 +277,14 @@
           status = "Restore requires a free manual recovery slot and writable storage."
         default:
           if enabled, state?.queue.pending.isEmpty == false {
-            status = "Backup pending. Will retry automatically."
+            let reason = CloudIssue.message(error) ?? "Backup pending."
+            status = reason + " Your backup is queued locally and will retry."
             let minimum = (error as? CKError)?.retryAfterSeconds ?? 0
             retryNotBefore = Date().addingTimeInterval(minimum)
             schedule(seconds: retryAfter)
             retryAfter = min(300, retryAfter * 2)
           } else {
-            status = "Couldn’t complete the request. Check iCloud, storage and connectivity."
+            status = CloudIssue.message(error) ?? "Couldn’t complete the request. Check iCloud, storage and connectivity."
           }
         }
       }
