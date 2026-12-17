@@ -77,7 +77,11 @@ def detect_dashboard_events(previous, current)
     events << event_details("assignment_no_longer_missing", assignment, current)
   end
 
-  previous_grades = dashboard_assignment_index(previous["grades"])
+  # Before full-history sync, the catalog could already contain a score
+  # that had fallen off the first page of the grade feed.
+  previous_grades = dashboard_assignment_index(
+    complete_canvas_grades(Array(previous["grades"]), previous)
+  )
 
   dashboard_assignment_index(current["grades"]).each do |key, submission|
     score = submission["score"]

@@ -27,6 +27,64 @@ class DashboardDataTest < Minitest::Test
     }.merge(overrides)
   end
 
+  def test_history_reaches_grade_editor_and_average_beyond_first_100
+    recent = (1..100).map do |id|
+      { "assignment_id" => id, "score" => 8,
+        "assignment" => { "id" => id, "course_id" => 1, "points_possible" => 10 } }
+    end
+    syllabus = { "id" => 101, "name" => "Signed Syllabus", "course_id" => 1, "points_possible" => 5 }
+    page_two = { "assignment" => syllabus, "assignment_id" => 101, "score" => 5 }
+    next_path = "/api/v1/users/self/graded_submissions?page=2"
+    paths = []
+    response = lambda do |path|
+      paths << path
+      rows = case path
+             when next_path then [recent.last, page_two]
+             when /graded_submissions/ then recent
+             when /users\/self\/profile/ then {}
+             when /courses\?/ then [{ "id" => 1, "name" => "Drama" }]
+             when /\/assignments\?/
+               [syllabus.merge("submission" => { "score" => 4, "workflow_state" => "graded" })]
+             else []
+             end
+      headers = {}
+      headers["Link"] = "<#{BASE_URL}#{next_path}>; rel=\"next\"" if rows.equal?(recent)
+      headers.define_singleton_method(:body) { JSON.generate(rows) }
+      headers
+    end
+
+    data = nil
+    with_replaced_method(self, :canvas_get_response, response) do
+      capture_io { data = fetch_dashboard_data }
+    end
+    assert_includes paths, next_path
+    assert_equal 101, data["grades"].length
+    assert_equal ["Signed Syllabus"], editable_canvas_submissions(data).filter_map { |s| s.dig("assignment", "name") }
+    assert_equal 805, combined_grade_submissions(data, {}).sum { |s| s["score"] }
+  end
+
+  def test_course_catalog_fills_gaps_without_replaying_old_grade_notifications
+    record = { "id" => 101, "course_id" => 1, "name" => "Signed Syllabus", "points_possible" => 5,
+               "submission" => { "score" => 5, "workflow_state" => "graded", "graded_at" => "2026-08-21T12:00:00Z" } }
+    zero = record.merge("id" => 102, "submission" => record["submission"].merge("score" => 0))
+    catalog = { "assignments" => { "1" => [
+      record, zero, record.merge("id" => 103, "published" => false),
+      record.merge("id" => 104, "submission" => { "score" => 5, "excused" => true }),
+      record.merge("id" => 105, "submission" => { "score" => nil }),
+      record.merge("id" => 106, "omit_from_final_grade" => true)
+    ] }, "assignments_errors" => {} }
+    grades = complete_canvas_grades([], catalog)
+    assert_equal [101, 102, 106], grades.map { |s| s["assignment_id"] }
+    assert_equal [5, 0], combined_grade_submissions(base_data("grades" => grades), {}).map { |s| s["score"] }
+    assert_equal record.dig("submission", "graded_at"), grades.first["graded_at"]
+    previous = base_data(catalog)
+    current = base_data("grades" => grades)
+    assert_empty detect_dashboard_events(previous, current)
+    current["grades"][0] = grades.first.merge("score" => 3)
+    assert_equal ["grade_changed"], detect_dashboard_events(previous, current).map { |e| e["type"] }
+    assert_empty complete_canvas_grades([], catalog.merge("assignments_errors" => { "1" => "offline" }))
+  end
+
   def test_fetch_dashboard_data_aggregates_canvas_responses
     requests = []
     responses = lambda do |path|
@@ -63,11 +121,12 @@ class DashboardDataTest < Minitest::Test
 
     data = nil
     with_replaced_method(self, :canvas_get, responses) do
-      with_replaced_method(self, :canvas_get_all, ->(_path) { [] }) do
+      with_replaced_method(self, :canvas_get_all, ->(path) { path.include?("graded_submissions") ? responses.call(path) : [] }) do
         capture_io { data = fetch_dashboard_data }
       end
     end
 
+    assert_equal [10], data["grades"].map { |grade| grade["assignment_id"] }
     assert_equal "Avery", data.dig("profile", "short_name")
     assert_equal({ "1" => "Math" }, data["course_names"])
     assert_equal [20], data["todo"].map { |item| item["plannable_id"] }

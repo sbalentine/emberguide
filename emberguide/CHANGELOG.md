@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.6
+
+- Load all pages of Canvas grades and recover older scores from each class’s assignments. The grade editor and dashboard now include work that fell off the first page. Existing scores in the assignment cache do not trigger new-grade alerts.
+
 ## 1.17.5
 
 - Keep grade trend points within the A band when extra credit raises the course grade above 100%. The chart tooltip and course summary still show the actual percentage.

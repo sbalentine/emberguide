@@ -1,6 +1,6 @@
 ASSIGNMENT_FIELDS = %w[
   id course_id name due_at unlock_at lock_at points_possible submission_types
-  html_url is_quiz_assignment quiz_id locked_for_user updated_at
+  published omit_from_final_grade html_url is_quiz_assignment quiz_id locked_for_user updated_at
 ].freeze
 ASSIGNMENT_SUBMISSION_FIELDS = (MODULE_SUBMISSION_FIELDS + %w[graded_at]).freeze
 

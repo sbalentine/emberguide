@@ -19,6 +19,28 @@ Minitest.after_run do
 end
 
 class AppRoutesTest < Minitest::Test
+  def test_recovered_syllabus_is_editable_and_can_be_weighted
+    syllabus = {
+      "id" => 101, "course_id" => 1, "name" => "Signed Syllabus", "points_possible" => 5,
+      "submission" => { "score" => 5, "workflow_state" => "graded", "graded_at" => "2026-08-21T12:00:00Z" }
+    }
+    $dashboard_data["grades"] = complete_canvas_grades(
+      $dashboard_data["grades"], "assignments" => { "1" => [syllabus] }
+    )
+    editor = request("/settings/grades?course_id=1")
+    assert_equal "200", editor.code
+    assert_includes editor.body, "Signed Syllabus"
+    assert_includes editor.body, 'name="canvas_101_score"'
+    fields = {
+      "course_id" => "1", "grading_mode" => "weighted",
+      "grading_category_work_name" => "Classwork", "grading_category_work_weight" => "30",
+      "canvas_101_category" => "work"
+    }
+    assert_equal "303", request("/settings/grades", Net::HTTP::Post, fields).code
+    assert_equal "work", load_grade_overrides.dig("grading", "1", "assignments", "canvas-101")
+    assert_includes request("/").body, "Signed Syllabus"
+  end
+
   def test_class_weighted_grading_saves_categories_and_handles_new_uncategorized_work
     fields = {
       "course_id" => "1", "grading_mode" => "weighted",

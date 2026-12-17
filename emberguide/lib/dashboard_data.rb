@@ -28,6 +28,37 @@ $manual_refresh_status = "idle"
 # Fetch Canvas Data
 # ============================================================
 
+# The student feed can omit older grades. Supplement it from the same
+# refresh's course assignments, preferring feed records on overlap.
+def complete_canvas_grades(grades, catalog)
+  seen = {}
+  result = grades.select do |grade|
+    id = assignment_id(grade).to_s
+    next false if seen[id]
+
+    seen[id] = true
+  end
+
+  (catalog["assignments"] || {}).each do |course_id, records|
+    next if catalog.dig("assignments_errors", course_id)
+
+    records.each do |record|
+      submission = record["submission"]
+      id = record["id"]
+      next if !id || seen[id.to_s] || record["published"] == false
+      next unless submission && !submission["score"].nil? && submission["excused"] != true
+      next unless submission["workflow_state"] == "graded" || submission["graded_at"]
+
+      seen[id.to_s] = true
+      result << submission.merge(
+        "assignment_id" => id,
+        "assignment" => record.except("submission", "content")
+      )
+    end
+  end
+  result
+end
+
 def fetch_dashboard_data
   puts "Refreshing Canvas data..."
 
@@ -39,7 +70,7 @@ def fetch_dashboard_data
     "/api/v1/courses?enrollment_state=active&per_page=100"
   )
 
-  grades = canvas_get(
+  grades = canvas_get_all(
     "/api/v1/users/self/graded_submissions" \
     "?include%5B%5D=assignment" \
     "&only_current_enrollments=true" \
@@ -146,18 +177,19 @@ def fetch_dashboard_data
     end
   end
 
+  modules = fetch_module_catalog(courses, previous: dashboard_data)
+  catalog = fetch_assignment_catalog(courses, previous: dashboard_data)
   {
     "profile" => profile,
     "courses" => courses,
     "course_names" => course_names,
-    "grades" => grades,
+    "grades" => complete_canvas_grades(grades, catalog),
     "missing" => missing,
     "upcoming" => upcoming,
     "todo" => todo,
     "submissions" => submissions,
     "updated_at" => Time.now.iso8601
-  }.merge(fetch_module_catalog(courses, previous: dashboard_data))
-    .merge(fetch_assignment_catalog(courses, previous: dashboard_data))
+  }.merge(modules).merge(catalog)
 end
 
 # ============================================================
