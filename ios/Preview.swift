@@ -1283,11 +1283,11 @@ private struct FeedbackInbox<Row:View>: View {
     @Binding var path:[UUID]
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var unreadOnly = false
+    @State private var showRead = false
 
     private func items(_ course:CanvasCourse) -> [FeedbackMessage] {
         (data.messages ?? []).filter { message in
-            message.courseID == course.id && (!unreadOnly || message.unread) &&
+            message.courseID == course.id && (showRead || message.unread) &&
             (query.isEmpty || message.body.localizedCaseInsensitiveContains(query) ||
              course.info.name.localizedCaseInsensitiveContains(query) ||
              course.items.contains { $0.id == message.assignmentID && $0.name.localizedCaseInsensitiveContains(query) })
@@ -1301,7 +1301,7 @@ private struct FeedbackInbox<Row:View>: View {
                     Text("Sync assignment comments from Canvas and save them on this device. Notifications are optional.")
                     Button("Sync feedback",action:enable)
                 } else {
-                    Toggle("Unread only",isOn:$unreadOnly)
+                    Toggle("Show read messages",isOn:$showRead)
                     Button("Mark all as read") {
                         mark(Set((data.messages ?? []).filter(\.unread).map(\.id)), false)
                     }.disabled(data.messages?.contains(where: { $0.unread }) != true)
@@ -1309,7 +1309,13 @@ private struct FeedbackInbox<Row:View>: View {
                         Label("Some classes couldn’t be checked. Refresh Home to try again.",systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
                     }
                     if data.courses.allSatisfy({ items($0).isEmpty }) {
-                        ContentUnavailableView(query.isEmpty ? (unreadOnly ? "All caught up" : "No feedback yet") : "No matches",systemImage:"bubble.left")
+                        if !showRead && data.messages?.contains(where: { !$0.unread }) == true {
+                            ContentUnavailableView(query.isEmpty ? "All caught up" : "No unread matches",
+                                systemImage:"bubble.left",
+                                description:Text("Turn on Show read messages to include earlier feedback."))
+                        } else {
+                            ContentUnavailableView(query.isEmpty ? "No feedback yet" : "No matches",systemImage:"bubble.left")
+                        }
                     }
                     ForEach(data.courses) { course in
                         let rows = items(course)

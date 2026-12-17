@@ -26,12 +26,20 @@ final class DisclosureTests:XCTestCase {
 
     func testFeedback() {
         let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
         app.launch()
         let feedback = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Assignment feedback'")).firstMatch
         guard feedback.waitForExistence(timeout:12) else { XCTFail(app.debugDescription); return }
         feedback.tap()
         if app.buttons["Sync feedback"].waitForExistence(timeout:3) { app.buttons["Sync feedback"].tap() }
         let message = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Excellent experiment'")).firstMatch
+        let showRead = app.switches["Show read messages"]
+        func toggleRead() {
+            showRead.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
+        }
+        XCTAssertTrue(app.staticTexts["All caught up"].waitForExistence(timeout:8))
+        XCTAssertFalse(message.exists)
+        toggleRead()
         guard message.waitForExistence(timeout:8) else { XCTFail(app.debugDescription); return }
         message.tap()
         XCTAssertTrue(app.staticTexts["Excellent experiment"].waitForExistence(timeout:5))
@@ -41,9 +49,20 @@ final class DisclosureTests:XCTestCase {
         XCTAssertTrue(all.waitForExistence(timeout:5))
         XCTAssertTrue(all.isEnabled)
         XCTAssertTrue(message.label.contains("Unread"))
+        toggleRead()
+        message.tap()
+        XCTAssertTrue(app.staticTexts["Excellent experiment"].waitForExistence(timeout:5))
+        app.buttons["Mark as unread"].tap()
         all.tap()
-        XCTAssertFalse(all.isEnabled)
+        XCTAssertTrue(app.staticTexts["All caught up"].waitForExistence(timeout:5))
+        XCTAssertFalse(message.exists)
+        toggleRead()
+        XCTAssertTrue(message.waitForExistence(timeout:5))
         XCTAssertFalse(message.label.contains("Unread"))
+        app.buttons["Done"].tap()
+        feedback.tap()
+        XCTAssertTrue(app.staticTexts["All caught up"].waitForExistence(timeout:5))
+        toggleRead()
         message.tap()
         app.buttons["Close feedback"].tap()
         app.buttons["Assignment calendar"].tap()
