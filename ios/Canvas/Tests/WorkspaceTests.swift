@@ -1,3 +1,4 @@
+import CloudKit
 import XCTest
 
 @testable import CanvasKit
@@ -65,5 +66,21 @@ final class WorkspaceTests: XCTestCase {
   }
   func testRejectForeignFields() {
     XCTAssertThrowsError(try RestorePoint(school()).replacingRows(["token": Data("1".utf8)]))
+  }
+  func testInitialSignInResumesOnlyVerifiedAccount() {
+    let user = CKRecord.ID(recordName: "user-A")
+    let other = CKRecord.ID(recordName: "user-B")
+    XCTAssertTrue(FamilyAccount.canResume(.signIn(currentUser: user), verified: "user-A"))
+    XCTAssertFalse(FamilyAccount.canResume(.signIn(currentUser: other), verified: "user-A"))
+    XCTAssertFalse(FamilyAccount.canResume(.signIn(currentUser: user), verified: nil))
+    XCTAssertFalse(FamilyAccount.canResume(.signOut(previousUser: user), verified: "user-A"))
+    XCTAssertFalse(FamilyAccount.canResume(.switchAccounts(previousUser: other, currentUser: user), verified: "user-A"))
+  }
+  func testCloudErrorsDiscloseOnlyActionableDetails() {
+    let error = CKError(.invalidArguments, userInfo: [NSLocalizedDescriptionKey: "private record"])
+    let reason = CloudIssue.message(CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: ["row": error]]))
+    XCTAssertTrue(reason?.contains("configuration") == true)
+    XCTAssertFalse(reason?.contains("private record") == true)
+    XCTAssertTrue(CloudIssue.message(CKError(.quotaExceeded))?.contains("full") == true)
   }
 }
