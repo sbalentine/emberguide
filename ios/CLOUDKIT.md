@@ -1,4 +1,4 @@
-# EmberGuide family sync
+# EmberGuide private backups and family sync
 
 Use the personal dashboard in Debug or EmberGuide-Internal. Each participant connects to the **same Canvas student at the same school** using their own local credentials. The demo dashboard has no cloud features.
 
@@ -6,7 +6,28 @@ Use the personal dashboard in Debug or EmberGuide-Internal. Each participant con
 
 Use the EmberGuide target. In the ignored file ios/Signing.local.xcconfig, set DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER to your existing values. Register a development device and verify that automatic signing includes Push Notifications and the CloudKit container named iCloud.<your bundle identifier>. Test in the development environment with synthetic data. Check the FamilyEdit record type and its Bytes field named payload in CloudKit Console. Deploy the tested schema to production before distributing via TestFlight.
 
-## First use and recovery
+## Private backups
+
+In **Settings → Private iCloud backups**, turn on **Automatic backups** while online. This is a separate choice on each device. Family sync can stay off. The first upload saves the current local work. Use **Back up now** to save another version immediately. Check the last upload time before deleting the app or disconnecting Canvas.
+
+- Changes are staged in a protected local file. The app waits eight seconds after edits before uploading. It retains up to three pending versions while offline, retries while running and resumes on foreground or relaunch. Force-quitting, losing network access or iOS suspension can delay uploads. Uninstalling or disconnecting removes pending local copies.
+- Each iCloud account has private versions for each school and student. A change of iCloud account pauses transfers for the original student until that account returns. Turning off backups retains previous cloud versions and pauses uploads.
+- A version includes local classes, assignments, grade adjustments, course weights, reviews, aliases, order, visibility, school dates, imported days, term, counts, badges and target. It omits credentials, calendar subscription URLs, downloaded Canvas pages and Spark conversations. This is a recovery point for local work. Reconnect Canvas to download current courses and grades.
+- Use **Load backup history** even with backups off. After reinstalling, reconnect to the original Canvas student and iCloud account first. Select a timestamp and confirm **Restore backup**. The app saves a rollback copy in **Recovery points** before replacing local work. If all five manual slots are full, export a copy and free a slot first. Restoring does not change grades on Canvas. If family sync is active, the restored edits can reach everyone.
+- Keep an exported encrypted backup if you need a permanent archive. Cloud retention keeps the newest 30 versions by snapshot time. Old versions are removed only after a successful upload and a complete history read.
+
+### CloudKit setup for private versions
+
+In the same container as family sync, create or verify the **PrivateBackup** record type with fields `payload` (Asset), `created` (Date/Time) and `count` (Int64). Keep read and write access private. The app uses a separate private custom zone named `Backups-v1-<workspace hash>` and UUID record names. It lists metadata through paginated zone changes, so no query index is required. Never share this zone. Deploy the tested record type to production before distributing the updated build through TestFlight.
+
+### Signed backup checks
+
+1. In a development build, use synthetic assignments. With family sync off, enable backups, verify an initial upload, edit a title and wait for another version.
+2. Go offline, delete the assignment, quit and reopen, then reconnect. Confirm delivery and restore the earlier version. Confirm the deletion can be reinstated from the rollback point.
+3. Reinstall on the same iCloud account, reconnect Canvas and load history before enabling backups or family sync. Restore a version. Repeat with a different iCloud account and verify isolation.
+4. Verify a family participant cannot see another account’s backup records, including after share acceptance. Check recovery when iCloud is unavailable or full. Verify retention after 31 uploads.
+
+## First use and recovery for family sync
 
 1. Export an encrypted backup in Recovery points and store its key separately. Keep this backup until a restore on another device has been verified.
 2. On the owner's device, open Settings → iCloud & family → Enable iCloud and merge local work. Wait for sync to finish.

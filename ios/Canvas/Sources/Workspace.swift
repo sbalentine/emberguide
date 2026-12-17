@@ -113,4 +113,59 @@
       return rows
     }
   }
+
+  struct BackupEnvelope: Codable {
+    let schema: Int
+    let workspace: String
+    let point: RestorePoint
+
+    init(_ point: RestorePoint) {
+      schema = 1
+      workspace = point.workspaceID
+      self.point = point
+    }
+
+    func validated(for workspaceID: String) throws -> RestorePoint {
+      guard schema == 1, workspace == workspaceID, point.workspaceID == workspaceID else {
+        throw BackupError.corrupt
+      }
+      return point
+    }
+  }
+
+  struct BackupVersion: Identifiable, Equatable {
+    let id: String
+    let created: Date
+    let count: Int
+  }
+
+  enum BackupPolicy {
+    static func expired(_ versions: [BackupVersion], keeping: Int = 30) -> [String] {
+      let keep = max(keeping, 1)
+      let ordered = versions.sorted {
+        if $0.created != $1.created { return $0.created > $1.created }
+        return $0.id < $1.id
+      }
+      var seen = Set<String>()
+      return ordered.map(\.id).filter { seen.insert($0).inserted }.dropFirst(keep).sorted()
+    }
+  }
+
+  struct BackupQueue: Codable {
+    var pending: [BackupEnvelope] = []
+    var lastRows: WorkspaceRows? = nil
+
+    mutating func enqueue(_ point: RestorePoint, force: Bool = false) throws {
+      let rows = try point.rows()
+      if !force, let last = lastRows, last == rows { return }
+      pending.removeAll { $0.point.id == point.id }
+      pending.append(BackupEnvelope(point))
+      if pending.count > 3 { pending.removeFirst(pending.count - 3) }
+      lastRows = rows
+    }
+
+    mutating func acknowledge(_ id: UUID) {
+      pending.removeAll { $0.point.id == id }
+    }
+  }
 #endif

@@ -1,6 +1,7 @@
 import UniformTypeIdentifiers
 import UserNotifications
 import BackgroundTasks
+import CloudKit
 import SwiftUI
 import Charts
 import EmberGuideCore
@@ -2284,6 +2285,11 @@ private struct DailyBrief<Row: View>: View {
 
 private struct PersonalDashboard: View {
     @ObservedObject private var family = FamilySync.shared
+    @ObservedObject private var backups = PrivateBackups.shared
+    private var localRows: WorkspaceRows? {
+        guard family.engine != nil || backups.enabled, let snapshot = savedSnapshot else { return nil }
+        return try? RestorePoint(snapshot).rows()
+    }
     @State private var pointsOpen = false
     @State private var recovery:[RestorePoint] = []
     private func changePoints(_ action:PersonalStore.Recovery) throws {
@@ -2458,7 +2464,12 @@ private struct PersonalDashboard: View {
         .onReceive(NotificationCenter.default.publisher(for:.familyChanged)) { _ in
             if let login = try? store.vault.load() { savedSnapshot = try? store.restore(login) }
         }
-        .onChange(of:family.engine == nil ? nil : savedSnapshot.flatMap { try? RestorePoint($0).rows() }) { _,_ in
+        .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: RunLoop.main)) { _ in
+            backups.stop()
+            backups.activate(store)
+        }
+        .onChange(of:localRows) { _,_ in
+            backups.changed()
             family.changed()
         }
         .alert("Join family workspace?",isPresented:Binding(get:{family.invitation != nil && savedSnapshot != nil},set:{_ in})) {
@@ -2612,7 +2623,7 @@ private struct PersonalDashboard: View {
                     do {
                         try store.clear()
                         CanvasRefresh.reset(); backgroundEnabled = false
-                        family.stop(); savedSnapshot = nil; selectedDay = nil; saved = false; settings = false; school = ""; token = ""
+                        backups.stop(); family.stop(); savedSnapshot = nil; selectedDay = nil; saved = false; settings = false; school = ""; token = ""
                         candidate = nil; issue = nil; expires = false
                     } catch { issue = .storage }
                 }
@@ -2635,6 +2646,7 @@ private struct PersonalDashboard: View {
         }
         .task(id:phase) {
             guard phase == .active else { return }
+            backups.activate(store)
             await family.connect(store)
             notificationDenied = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
             while !Task.isCancelled {
@@ -2750,7 +2762,7 @@ private struct PersonalDashboard: View {
                     run {
                         let result = try await store.sync(candidate.0,replacing:true,renew:renew)
                         if !renew { CanvasRefresh.reset(); backgroundEnabled = false }
-                        savedSnapshot = result; saved = true; settings = false
+                        savedSnapshot = result; backups.activate(store); saved = true; settings = false
                         self.candidate = nil; token = ""; school = result.origin
                     }
                 }
@@ -2780,6 +2792,14 @@ private struct PersonalDashboard: View {
                         pointsOpen = true
                     } catch { issue = .storage }
                 }.disabled(job != nil)
+                NavigationLink {
+                    BackupSettings(backups: backups) { point in
+                        try changePoints(.portable(point))
+                    }
+                } label: {
+                    Label("Private iCloud backups", systemImage: "icloud.and.arrow.up")
+                }.disabled(job != nil)
+                .onAppear { backups.activate(store) }
                 Button("Local classes",systemImage:"plus.rectangle.on.folder") { localClassesOpen = true }
                     .disabled(job != nil)
             }

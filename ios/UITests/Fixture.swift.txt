@@ -30,3 +30,23 @@ private struct FixtureTransport: CanvasTransport {
         return (Data(sample.utf8), HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil)!)
     }
 }
+
+@MainActor final class FixtureBackupCloud: BackupCloud {
+    var points = [String: RestorePoint]()
+    func account() -> String { "simulated-owner" }
+    func upload(_ envelope: BackupEnvelope, owner: String) {
+        points[envelope.point.id.uuidString] = envelope.point
+    }
+    func list(workspace: String, owner: String) -> [BackupVersion] {
+        points.values.filter { $0.workspaceID == workspace }.map {
+            BackupVersion(id: $0.id.uuidString, created: $0.created, count: $0.assignments)
+        }
+    }
+    func read(_ id: String, workspace: String, owner: String) throws -> RestorePoint {
+        guard let point = points[id], point.workspaceID == workspace else { throw BackupError.changed }
+        return point
+    }
+    func prune(_ ids: [String], workspace: String, owner: String) {
+        for id in ids { points[id] = nil }
+    }
+}

@@ -165,6 +165,7 @@
       let updated = try point.replacingRows(rows).applying(to: data)
       let projected = try RestorePoint(updated).rows()
       guard projected != journal.baseline else { return }
+      PrivateBackups.shared.changed()
       remember(point)
       journal.staged = projected
       try persist()
@@ -335,4 +336,79 @@
         }
     }
   }
+#endif
+
+#if DEBUG || PERSONAL_BETA
+private struct BackupHeading: View {
+    let version: BackupVersion
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(version.created.formatted(date: .abbreviated, time: .standard))
+            Text("\(version.count) local assignments").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct BackupSettings: View {
+    @ObservedObject var backups: PrivateBackups
+    let restore: (RestorePoint) throws -> Void
+    @State private var selection: BackupVersion?
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Automatic backups", isOn: Binding(
+                    get: { backups.enabled },
+                    set: { value in Task { await backups.setEnabled(value) } }
+                ))
+                if backups.enabled {
+                    Button("Back up now", systemImage: "icloud.and.arrow.up") {
+                        Task { await backups.backupNow() }
+                    }
+                }
+                if let date = backups.lastUpload {
+                    LabeledContent("Last upload", value: date.formatted(date: .abbreviated, time: .shortened))
+                }
+                HStack {
+                    if backups.busy { ProgressView() }
+                    Text(backups.status).font(.footnote).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("Save local assignments, grade changes, class settings and calendar dates to your private iCloud account. The newest 30 versions are kept separately from family sync. Canvas sign-in details stay on this device.")
+            }
+
+            Section {
+                Button("Load backup history", systemImage: "clock.arrow.circlepath") {
+                    Task { await backups.refresh() }
+                }
+                ForEach(backups.versions) { version in
+                    Button { selection = version } label: {
+                        HStack {
+                            BackupHeading(version: version)
+                            Spacer()
+                            Text("Restore…")
+                        }
+                    }
+                }
+            } header: {
+                Text("Saved versions")
+            } footer: {
+                Text("After reinstalling, connect the same Canvas student and load history with the original iCloud account. You can restore with automatic backups off.")
+            }
+        }
+        .disabled(backups.busy)
+        .navigationTitle("Private iCloud backups")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("Restore this version?", isPresented: Binding(
+            get: { selection != nil }, set: { if !$0 { selection = nil } }
+        ), presenting: selection) { version in
+            Button("Restore backup", role: .destructive) {
+                Task { await backups.restore(version, apply: restore) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { version in
+            Text("Replace local work with the version from \(version.created.formatted(date: .abbreviated, time: .standard))? A recovery point will save your current work first. If family sync is enabled, restored changes will also reach family members.")
+        }
+    }
+}
 #endif
