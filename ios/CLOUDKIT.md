@@ -58,3 +58,18 @@ Use synthetic work and record the observed results separately for each device. S
 - [ ] Force quit with pending edits, reopen and verify delivery exactly once.
 - [ ] Delete and recover an assignment, then verify recovery on all devices.
 - [ ] Inspect decoded payloads for synthetic token and feed URL canaries. Switch iCloud accounts and verify no upload to the new account.
+
+## Private feedback status
+
+On each device, enable feedback (or comment alerts), then turn on **Sync read status with iCloud** under Canvas alerts. This works independently of family sharing and private backups. Devices need the same Apple account and Canvas student. The app checks on activation, after a status change and approximately every 30 seconds while active.
+
+The private database's default zone holds one `Feedback-v1-<workspace hash>` record per student. It reuses the deployed `FamilyEdit.payload` Bytes field outside all shared zones. Only hashed course/assignment/comment keys, unread flags and timestamps are uploaded. The local snapshot pins the iCloud account and preserves pending decisions offline. Turning off status sync or all feedback collection discards that local ledger, leaving the private cloud copy intact.
+
+Each comment merges independently. Explicit changes override initial unread flags. The later timestamp wins, with unread winning exact ties. Accurate device clocks matter for conflicting offline edits. Mark all as read affects the whole downloaded inbox, including rows hidden by search.
+
+### Device verification
+
+- [ ] Enable on two devices using one Apple account. Mark a comment unread on one and check the other, then open it there and verify the first badge clears.
+- [ ] Repeat offline, terminate and reopen the app, then reconnect. Change different comments concurrently and verify both changes survive.
+- [ ] Verify a different Apple account using the same shared workspace retains independent flags. Switch iCloud accounts and confirm the original ledger pauses.
+- [ ] Verify the private default-zone record has no text, tokens or names and no feedback flags appear in the shared zone.

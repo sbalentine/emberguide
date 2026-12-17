@@ -36,6 +36,15 @@ final class DisclosureTests:XCTestCase {
         message.tap()
         XCTAssertTrue(app.staticTexts["Excellent experiment"].waitForExistence(timeout:5))
         XCTAssertTrue(app.staticTexts["Science lab"].exists)
+        app.buttons["Mark as unread"].tap()
+        let all = app.buttons["Mark all as read"]
+        XCTAssertTrue(all.waitForExistence(timeout:5))
+        XCTAssertTrue(all.isEnabled)
+        XCTAssertTrue(message.label.contains("Unread"))
+        all.tap()
+        XCTAssertFalse(all.isEnabled)
+        XCTAssertFalse(message.label.contains("Unread"))
+        message.tap()
         app.buttons["Close feedback"].tap()
         app.buttons["Assignment calendar"].tap()
         guard app.buttons.matching(NSPredicate(format:"label CONTAINS 'All classes'")).firstMatch.waitForExistence(timeout:5) else { XCTFail(app.debugDescription); return }

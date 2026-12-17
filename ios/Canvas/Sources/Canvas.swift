@@ -454,6 +454,55 @@ struct GradeUpdate:Codable,Identifiable {
         return "Posted · " + label(after)
     }
 }
+struct FeedbackMark: Codable, Equatable {
+    let time: Date
+    let unread: Bool
+}
+
+struct FeedbackLedger: Codable, Equatable {
+    let owner: String
+    var marks: [String:FeedbackMark] = [:]
+
+    mutating func merge(_ remote: [String:FeedbackMark]) {
+        marks.merge(remote) { local, other in
+            // Break identical timestamps consistently, preserving the unread reminder.
+            if local.time == other.time { return local.unread ? local : other }
+            return local.time > other.time ? local : other
+        }
+    }
+
+    mutating func set(_ message:FeedbackMessage, unread:Bool, now:Date = Date()) {
+        let key = message.statusKey
+        let time = max(now, marks[key]?.time.addingTimeInterval(0.001) ?? now)
+        marks[key] = FeedbackMark(time:time,unread:unread)
+    }
+}
+
+extension FeedbackMessage {
+    var statusKey:String {
+        SHA256.hash(data:Data("\(courseID):\(assignmentID):\(commentID)".utf8))
+            .prefix(16).map { String(format:"%02x",$0) }.joined()
+    }
+}
+
+extension SchoolSnapshot {
+    mutating func applyFeedbackMarks() {
+        guard var ledger = feedbackLedger, var rows = messages else { return }
+        for index in rows.indices {
+            let key = rows[index].statusKey
+            if let mark = ledger.marks[key] {
+                rows[index].unread = mark.unread
+            } else if rows[index].unread {
+                // Seed new comments for devices whose first Canvas fetch treats them as historical.
+                // Any explicit decision takes precedence, even after an offline refresh.
+                ledger.marks[key] = FeedbackMark(time:Date(timeIntervalSince1970:0),unread:true)
+            }
+        }
+        feedbackLedger = ledger
+        messages = rows
+    }
+}
+
 struct FeedbackMessage: Codable, Identifiable {
     var id = UUID()
     let commentID:Int
@@ -729,6 +778,7 @@ struct SchoolSnapshot: Codable {
     }
     var alerts: AlertOptions? = nil
     var feedback: [Int:Set<Int>]? = nil
+    var feedbackLedger: FeedbackLedger? = nil
     var unavailableFeedback: Bool? = nil
     var seenGrades: [Int:Set<Int>]? = nil
     var messages:[FeedbackMessage]? = nil
@@ -1517,10 +1567,27 @@ struct PersonalStore {
         return data
     }
     @MainActor func readFeedback(_ id:UUID) throws -> SchoolSnapshot {
+        try markFeedback([id],unread:false)
+    }
+    @MainActor func markFeedback(_ ids:Set<UUID>, unread:Bool) throws -> SchoolSnapshot {
         guard let login = try vault.load() else { throw SyncIssue.changed }
         var data = try restore(login)
-        guard let index = data.messages?.firstIndex(where:{ $0.id == id }) else { throw SyncIssue.changed }
-        data.messages?[index].unread = false
+        guard var rows = data.messages, !ids.isEmpty,
+              ids.isSubset(of:Set(rows.map(\.id))) else { throw SyncIssue.changed }
+        for index in rows.indices where ids.contains(rows[index].id) {
+            rows[index].unread = unread
+            data.feedbackLedger?.set(rows[index],unread:unread)
+        }
+        data.messages = rows
+        try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
+        return data
+    }
+    @MainActor func updateFeedbackLedger(slot:UUID, expected:FeedbackLedger?, next:FeedbackLedger?) throws -> SchoolSnapshot {
+        guard let login = try vault.load(), login.slot == slot else { throw SyncIssue.changed }
+        var data = try restore(login)
+        guard data.feedbackLedger == expected, next == nil || data.alerts?.fetchComments == true else { throw SyncIssue.changed }
+        data.feedbackLedger = next
+        data.applyFeedbackMarks()
         try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
         return data
     }
@@ -1549,7 +1616,7 @@ struct PersonalStore {
         let prior = try restore(login)
         var latest = prior
         latest.alerts = options
-        if !options.fetchComments { latest.messages = nil; latest.feedback = nil; latest.unavailableFeedback = nil }
+        if !options.fetchComments { latest.messages = nil; latest.feedbackLedger = nil; latest.feedback = nil; latest.unavailableFeedback = nil }
         if !options.grades { latest.gradeUpdates = nil; latest.lastGrades = nil; latest.seenGrades = nil }
         else if latest.seenGrades == nil { latest.lastGrades = latest.gradeValues; latest.seenGrades = latest.gradeIDs }
         var next = login
@@ -1615,6 +1682,8 @@ struct PersonalStore {
                     return m
                 }
             }
+            value.feedbackLedger = previous.feedbackLedger
+            value.applyFeedbackMarks()
             value.hiddenIDs = previous.hiddenIDs
             value.localGrades = previous.localGrades
             value.reconcileGrades()

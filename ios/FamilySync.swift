@@ -2,6 +2,51 @@
   import CloudKit
   import SwiftUI
 
+  // A private default-zone record can never be part of the family's zone-wide CKShare.
+  // Reuse the deployed Bytes field. Only hashed keys and explicit read decisions cross devices.
+  enum FeedbackCloud {
+    static func account() async throws -> String {
+      try await CKContainer.default().userRecordID().recordName
+    }
+
+    static func sync(_ ledger: FeedbackLedger, workspace: String) async throws -> FeedbackLedger {
+      let database = CKContainer.default().privateCloudDatabase
+      let id = CKRecord.ID(recordName: "Feedback-v1-" + workspace)
+      for attempt in 0..<3 {
+        guard try await account() == ledger.owner else { throw SyncIssue.changed }
+        try Task.checkCancellation()
+        var record: CKRecord
+        let remote: [String: FeedbackMark]
+        do {
+          record = try await database.record(for: id)
+          guard record.recordType == "FamilyEdit", let bytes = record["payload"] as? Data else {
+            throw SyncIssue.storage
+          }
+          remote = try JSONDecoder().decode([String: FeedbackMark].self, from: bytes)
+        } catch let error as CKError where error.code == .unknownItem {
+          record = CKRecord(recordType: "FamilyEdit", recordID: id)
+          remote = [:]
+        }
+        var merged = ledger
+        merged.merge(remote)
+        guard try await account() == ledger.owner else { throw SyncIssue.changed }
+        try Task.checkCancellation()
+        if remote == merged.marks { return merged }
+        record["payload"] = try JSONEncoder().encode(merged.marks) as NSData
+        do {
+          let result = try await database.modifyRecords(saving: [record], deleting: [],
+            savePolicy: .ifServerRecordUnchanged, atomically: false)
+          guard let saved = result.saveResults[id] else { throw SyncIssue.storage }
+          _ = try saved.get()
+          return merged
+        } catch let error as CKError where error.code == .serverRecordChanged && attempt < 2 {
+          continue
+        }
+      }
+      throw SyncIssue.busy
+    }
+  }
+
   @MainActor final class FamilySync: NSObject, ObservableObject, CKSyncEngineDelegate {
     static let shared = FamilySync()
     lazy var container = CKContainer.default()

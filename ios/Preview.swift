@@ -1278,7 +1278,7 @@ private struct ClassEditor: View {
 private struct FeedbackInbox<Row:View>: View {
     let data:SchoolSnapshot
     let assignment:(WorkItem,Int)->Row
-    let read:(UUID)->Void
+    let mark:(Set<UUID>,Bool)->Void
     let enable:()->Void
     @Binding var path:[UUID]
     @Environment(\.dismiss) private var dismiss
@@ -1302,6 +1302,9 @@ private struct FeedbackInbox<Row:View>: View {
                     Button("Sync feedback",action:enable)
                 } else {
                     Toggle("Unread only",isOn:$unreadOnly)
+                    Button("Mark all as read") {
+                        mark(Set((data.messages ?? []).filter(\.unread).map(\.id)), false)
+                    }.disabled(data.messages?.contains(where: { $0.unread }) != true)
                     if data.unavailableFeedback == true {
                         Label("Some classes couldn’t be checked. Refresh Home to try again.",systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
                     }
@@ -1320,6 +1323,11 @@ private struct FeedbackInbox<Row:View>: View {
                                                 if message.unread { Label("Unread",systemImage:"circle.fill").font(.caption).foregroundStyle(Color.cyan) }
                                                 Text(verbatim:message.body.isEmpty ? "Comment without text" : message.body).lineLimit(2)
                                             }.padding(.vertical,4)
+                                        }
+                                        .swipeActions {
+                                            Button(message.unread ? "Mark as read" : "Mark as unread") {
+                                                mark([message.id], !message.unread)
+                                            }.tint(.blue)
                                         }
                                     }
                                 }
@@ -1344,10 +1352,14 @@ private struct FeedbackInbox<Row:View>: View {
                             }
                             Text(verbatim:m.body.isEmpty ? "This comment has no text." : m.body).textSelection(.enabled)
                         }
+                        Button("Mark as unread") {
+                            mark([id], true)
+                            path = []
+                        }
                         Section("Assignment") { assignment(item,course.id) }
                     }.navigationTitle("Comment").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Close feedback") { dismiss() } }
-                    .onAppear { if m.unread { read(id) } }
+                    .onAppear { if m.unread { mark([id], false) } }
                 } else { ContentUnavailableView("Feedback unavailable",systemImage:"lock") }
             }
         }
@@ -2413,8 +2425,8 @@ private struct PersonalDashboard: View {
     }
     @ViewBuilder private var feedbackSheet:some View {
         if let snapshot {
-            FeedbackInbox(data:snapshot,assignment:assignment,read:{ id in
-                do { savedSnapshot = try store.readFeedback(id) }
+            FeedbackInbox(data:snapshot,assignment:assignment,mark:{ ids, unread in
+                do { savedSnapshot = try store.markFeedback(ids,unread:unread) }
                 catch { feedbackError = true }
             },enable:{ setInbox(true) },path:$feedbackPath)
             .overlay(alignment:.bottom) {
@@ -2462,6 +2474,9 @@ private struct PersonalDashboard: View {
 
     var body: some View {
         dashboardBody
+        .task(id:FeedbackPoll(phase:phase,ledger:savedSnapshot?.feedbackLedger)) {
+            await pollFeedback()
+        }
         .onReceive(NotificationCenter.default.publisher(for:.familyChanged)) { _ in
             if let login = try? store.vault.load() { savedSnapshot = try? store.restore(login) }
         }
@@ -2726,12 +2741,64 @@ private struct PersonalDashboard: View {
         })
     }
 
+    private struct FeedbackPoll: Equatable {
+        let phase: ScenePhase
+        let ledger: FeedbackLedger?
+    }
+    @State private var feedbackStatus = ""
+    @State private var changingFeedbackSync = false
+
+    private func setFeedbackSync(_ enabled:Bool) {
+        guard !changingFeedbackSync else { return }
+        changingFeedbackSync = true
+        Task { @MainActor in
+            defer { changingFeedbackSync = false }
+            do {
+                guard let login = try store.vault.load() else { throw SyncIssue.changed }
+                let prior = savedSnapshot?.feedbackLedger
+                let next = enabled ? FeedbackLedger(owner:try await FeedbackCloud.account()) : nil
+                savedSnapshot = try store.updateFeedbackLedger(slot:login.slot,expected:prior,next:next)
+                feedbackStatus = enabled ? "Checking private iCloud…" : ""
+            } catch {
+                feedbackStatus = CloudIssue.message(error) ?? "Couldn’t change feedback sync. Try again."
+            }
+        }
+    }
+
+    @MainActor private func pollFeedback() async {
+        guard phase == .active, let ledger = savedSnapshot?.feedbackLedger else { return }
+        while !Task.isCancelled {
+            do {
+                guard let login = try store.vault.load(), let data = savedSnapshot,
+                      data.feedbackLedger == ledger else { return }
+                let merged = try await FeedbackCloud.sync(ledger, workspace:RestorePoint(data).workspaceID)
+                try Task.checkCancellation()
+                if merged != ledger {
+                    savedSnapshot = try store.updateFeedbackLedger(slot:login.slot,expected:ledger,next:merged)
+                    return
+                }
+                feedbackStatus = "Read status synced privately"
+            } catch {
+                guard !Task.isCancelled else { return }
+                feedbackStatus = CloudIssue.message(error) ?? "Sync paused. Check the original iCloud account."
+            }
+            do { try await Task.sleep(for:.seconds(30)) } catch { return }
+        }
+    }
+
     private var alertSettings: some View {
         Section {
             Toggle("New and updated grades",isOn:toggleAlert(\.grades))
             Toggle("Assignment comment alerts",isOn:toggleAlert(\.comments))
             Toggle("Sync feedback",isOn:Binding(get:{ savedSnapshot?.alerts?.fetchComments == true },set:setInbox))
                 .disabled(savedSnapshot?.alerts?.comments == true)
+            if savedSnapshot?.alerts?.fetchComments == true {
+                Toggle("Sync read status with iCloud",isOn:Binding(
+                    get:{ savedSnapshot?.feedbackLedger != nil },set:setFeedbackSync))
+                    .disabled(changingFeedbackSync)
+                Text("Only your devices using this Apple account and Canvas login share read status. Turning this off leaves existing iCloud data in place.").font(.footnote)
+                if !feedbackStatus.isEmpty { Text(feedbackStatus).font(.caption) }
+            }
             Text("Comment alerts require feedback sync. Turning both off removes saved comments from this device.").font(.footnote)
             Button("Send test notification",systemImage:"bell.badge") {
                 run {

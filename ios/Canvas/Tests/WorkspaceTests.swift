@@ -9,6 +9,39 @@ final class WorkspaceTests: XCTestCase {
       origin: "https://private.invalid", student: Student(id: 7, name: "Private Student"),
       courses: [], updated: Date())
   }
+  func testFeedbackAcrossDevicesKeepsDecisionsPrivate() throws {
+    var phone = school()
+    let message = FeedbackMessage(commentID: 8, courseID: 3, assignmentID: 6, body: "private text", date: "")
+    phone.messages = [message]
+    phone.feedbackLedger = FeedbackLedger(owner: "private account")
+    phone.applyFeedbackMarks()
+    var mac = school()
+    var copy = message
+    copy.id = UUID()
+    copy.unread = false
+    mac.messages = [copy]
+    mac.feedbackLedger = phone.feedbackLedger
+    mac.applyFeedbackMarks()
+    XCTAssertEqual(mac.messages?.first?.unread, true)
+    mac.feedbackLedger?.set(copy, unread: false)
+    var remote = try XCTUnwrap(mac.feedbackLedger)
+    var local = try XCTUnwrap(phone.feedbackLedger)
+    local.merge(remote.marks)
+    phone.feedbackLedger = local
+    phone.applyFeedbackMarks()
+    XCTAssertEqual(phone.messages?.first?.unread, false)
+    local.set(message, unread: true, now: Date(timeIntervalSince1970: 1))
+    remote.merge(local.marks)
+    XCTAssertEqual(remote.marks, local.marks)
+    let bytes = try JSONEncoder().encode(remote.marks)
+    let payload = String(decoding: bytes, as: UTF8.self)
+    for secret in ["private text", "private account", "private.invalid", "Private Student"] {
+      XCTAssertFalse(payload.contains(secret))
+    }
+    XCTAssertEqual(try RestorePoint(phone).rows(), try RestorePoint(school()).rows())
+    XCTAssertFalse(String(decoding: try JSONEncoder().encode(RestorePoint(phone)), as: UTF8.self).contains(message.statusKey))
+  }
+
   func testMigrationRestartReinstallAndCredentialBoundary() throws {
     var snapshot = school()
     snapshot.localWork = [-7: LocalAssignment(id: -7, course: 11, title: "Math")]
