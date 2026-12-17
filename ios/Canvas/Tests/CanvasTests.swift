@@ -3,8 +3,9 @@ import XCTest
 
 private final class MemoryVault: Vault {
     var login: Login?
+    var writes = 0
     func load() throws -> Login? { login }
-    func save(_ login: Login?) throws { self.login = login }
+    func save(_ login: Login?) throws { writes += 1; self.login = login }
 }
 private final class Stub: CanvasTransport {
     var responses: [(Int,String,String?)] = []
@@ -515,6 +516,21 @@ extension CanvasTests {
         XCTAssertEqual(hidden.messages?.count,0)
         XCTAssertEqual(hidden.gradeUpdates?.count,0)
         XCTAssertThrowsError(try store.readFeedback(id))
+    }
+    @MainActor func testSettingsOnlyRewriteCredentialsWhenBackgroundAccessChanges() async throws {
+        stub.responses = [profile,courses,(200,"[]",nil)]
+        let initial = try await store.sync(api.login,replacing:true)
+        let writes = vault.writes
+        let feedback = try store.configure(AlertOptions(inbox:true),background:false,in:initial)
+        XCTAssertEqual(vault.writes,writes)
+        let enabled = try store.configure(AlertOptions(inbox:true),background:true,in:feedback)
+        XCTAssertEqual(vault.writes,writes + 1)
+        let muted = try store.configure(AlertOptions(),background:true,in:enabled)
+        XCTAssertEqual(vault.writes,writes + 1)
+        XCTAssertEqual(try store.restore(XCTUnwrap(vault.load())).alerts,AlertOptions())
+        _ = try store.configure(AlertOptions(),background:false,in:muted)
+        XCTAssertEqual(vault.writes,writes + 2)
+        XCTAssertEqual(vault.login?.background,false)
     }
     @MainActor func testSchoolDatesAndSilentFeedback() async throws {
         let login = api.login

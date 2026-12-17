@@ -2326,9 +2326,7 @@ private struct PersonalDashboard: View {
             var options = data.alerts ?? AlertOptions()
             options.inbox = enabled
             savedSnapshot = try store.configure(options,background:backgroundEnabled,in:data)
-            if enabled, let login = try store.vault.load() {
-                savedSnapshot = try await store.sync(login,replacing:false,notify:CanvasRefresh.post)
-            }
+            refreshAfterSettingsChange(enabled: enabled)
         }
     }
     @State private var targetError = false
@@ -2453,6 +2451,7 @@ private struct PersonalDashboard: View {
     @State private var verifyOrigin: String?
     @State private var issue: SyncIssue?
     @State private var job: Task<Void,Never>?
+    @State private var canvasTask: Task<Void,Never>?
     @State private var ready = false
     private var store: PersonalStore { CanvasRefresh.store }
     @State private var backgroundEnabled = false
@@ -2495,7 +2494,7 @@ private struct PersonalDashboard: View {
                             if snapshot != nil { Text("Showing saved data. Changes may be missing.") }
                         }
                     }
-                    if job != nil && (snapshot == nil || settings) { ProgressView("Contacting Canvas…") }
+                    if (job != nil && settings) || (snapshot == nil && (job != nil || canvasTask != nil)) { ProgressView("Contacting Canvas…") }
                     if settings || snapshot == nil { connection }
                     if let snapshot, !settings { content(snapshot) }
                 }
@@ -2600,7 +2599,7 @@ private struct PersonalDashboard: View {
             .refreshable {
                 guard !settings, snapshot != nil else { return }
                 refresh()
-                await job?.value
+                await canvasTask?.value
             }
             .sheet(item:$localDraft,onDismiss:{ editingSnapshot = nil },content:localEditor)
             .sheet(isPresented:$pointsOpen,onDismiss:{ recovery = [] }) {
@@ -2644,6 +2643,7 @@ private struct PersonalDashboard: View {
             .confirmationDialog("Remove the saved Canvas account and offline data from this device?",isPresented:$confirm) {
                 Button("Disconnect",role:.destructive) {
                     do {
+                        cancelRefresh()
                         try store.clear()
                         CanvasRefresh.reset(); backgroundEnabled = false
                         backups.stop(); family.stop(); savedSnapshot = nil; selectedDay = nil; saved = false; settings = false; school = ""; token = ""
@@ -2661,9 +2661,9 @@ private struct PersonalDashboard: View {
                 if let login = try store.vault.load() {
                     saved = true; school = login.origin
                     backgroundEnabled = login.background == true
-                    if backgroundEnabled { try? CanvasRefresh.schedule(true) }
+                    if backgroundEnabled { scheduleCanvasRefresh() }
                     savedSnapshot = try? store.restore(login)
-                    refresh()
+                    if phase == .active { refresh() }
                 }
             } catch { issue = .storage }
         }
@@ -2671,15 +2671,27 @@ private struct PersonalDashboard: View {
             guard phase == .active else { return }
             backups.activate(store)
             await family.connect(store)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard phase == .active, !Task.isCancelled else { return }
+                if family.engine != nil && !family.busy { await family.connect(store) }
+            }
+        }
+        .task(id:phase) {
+            guard phase == .active else { return }
             notificationDenied = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(300)) } catch { return }
-                if !settings && saved && (backgroundEnabled || savedSnapshot?.alerts?.enabled == true) { refresh() }
+                guard phase == .active, !Task.isCancelled else { return }
+                let alerts = savedSnapshot?.alerts
+                if saved && (backgroundEnabled || alerts?.enabled == true || alerts?.fetchComments == true) {
+                    refresh()
+                }
             }
         }
         .onChange(of:phase) { _, state in
-            if state == .background && backgroundEnabled { try? CanvasRefresh.schedule(true) }
-            if state == .active && saved && !settings && candidate == nil && token.isEmpty {
+            if state == .background && backgroundEnabled { scheduleCanvasRefresh() }
+            if state == .active && saved && candidate == nil && token.isEmpty {
                 if let login = try? store.vault.load(), let recent = try? store.restore(login) { savedSnapshot = recent }
                 refresh()
             }
@@ -2694,7 +2706,7 @@ private struct PersonalDashboard: View {
             Text("Verify this exact address against your school’s Canvas site before continuing.\n\n" + origin)
         }
         .overlay { if phase == .background { Color.ink.ignoresSafeArea() } }
-        .onDisappear { job?.cancel() }
+        .onDisappear { job?.cancel(); cancelRefresh() }
     }
 
     private func toggleAlert(_ key:WritableKeyPath<AlertOptions,Bool>) -> Binding<Bool> {
@@ -2709,9 +2721,7 @@ private struct PersonalDashboard: View {
                 var options = data.alerts ?? AlertOptions()
                 options[keyPath:key] = enabled
                 savedSnapshot = try store.configure(options,background:backgroundEnabled,in:data)
-                if enabled, let login = try store.vault.load() {
-                    savedSnapshot = try await store.sync(login,replacing:false,notify:CanvasRefresh.post)
-                }
+                refreshAfterSettingsChange(enabled: enabled)
             }
         })
     }
@@ -2752,8 +2762,8 @@ private struct PersonalDashboard: View {
                 do {
                     savedSnapshot = try store.configure(data.alerts ?? AlertOptions(),background:enabled,in:data)
                     backgroundEnabled = enabled
-                    do { try CanvasRefresh.schedule(enabled); scheduleFailed = false }
-                    catch { scheduleFailed = true }
+                    refreshAfterSettingsChange(enabled: enabled)
+                    scheduleCanvasRefresh()
                 } catch { issue = .storage }
             }))
             if backgroundEnabled && (scheduleFailed || UIApplication.shared.backgroundRefreshStatus != .available) {
@@ -2761,7 +2771,7 @@ private struct PersonalDashboard: View {
             }
         } header: { Text("Canvas alerts") }
         footer: {
-            Text("Checks every five minutes while Home is active with alerts enabled. Background checks are scheduled by iOS and may be delayed. Enabling background refresh allows access to the saved login and school data while locked after the first unlock following a restart. Alerts omit names, scores and comment text.")
+            Text("Checks every five minutes while the app is active with alerts, feedback sync or background refresh enabled. Background checks are scheduled by iOS and may be delayed. Enabling background refresh allows access to the saved login and school data while locked after the first unlock following a restart. Alerts omit names, scores and comment text.")
         }.disabled(job != nil)
     }
 
@@ -2783,6 +2793,7 @@ private struct PersonalDashboard: View {
                 }
                 Button(renew ? "Update token and sync" : (saved ? "Replace account and sync" : "Connect and sync")) {
                     run {
+                        cancelRefresh()
                         let result = try await store.sync(candidate.0,replacing:true,renew:renew)
                         if !renew { CanvasRefresh.reset(); backgroundEnabled = false }
                         savedSnapshot = result; backups.activate(store); saved = true; settings = false
@@ -2912,12 +2923,12 @@ private struct PersonalDashboard: View {
             Spacer(minLength:0)
             Button(action:refresh) {
                 Group {
-                    if job == nil { Image(systemName:"arrow.clockwise").font(.body.bold()) }
+                    if job == nil && canvasTask == nil { Image(systemName:"arrow.clockwise").font(.body.bold()) }
                     else { ProgressView().controlSize(.small) }
                 }.frame(width:44,height:44)
                     .background(Color.lavender.opacity(0.12),in:Circle())
             }.buttonStyle(.plain).foregroundStyle(Color.lavender)
-                .accessibilityLabel(job == nil ? "Refresh" : "Refreshing").disabled(job != nil)
+                .accessibilityLabel(job == nil && canvasTask == nil ? "Refresh" : "Refreshing").disabled(job != nil || canvasTask != nil)
         }.padding(.vertical,18).padding(.horizontal,3)
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
             .id(Destination.overview)
@@ -3171,10 +3182,45 @@ private struct PersonalDashboard: View {
         }
     }
 
+    private func scheduleCanvasRefresh() {
+        do {
+            try CanvasRefresh.schedule(backgroundEnabled)
+            scheduleFailed = false
+        } catch { scheduleFailed = true }
+    }
+
+    private func cancelRefresh() {
+        canvasTask?.cancel()
+        canvasTask = nil
+    }
+
+    private func refreshAfterSettingsChange(enabled: Bool) {
+        // Restart an in-flight fetch with the latest permissions and protection mode.
+        guard enabled || canvasTask != nil else { return }
+        cancelRefresh()
+        startRefresh(debounce: true)
+    }
+
     private func refresh() {
-        run {
-            guard let login = try store.vault.load() else { throw SyncIssue.storage }
-            savedSnapshot = try await store.sync(login,replacing:false,notify:CanvasRefresh.post)
+        guard job == nil else { return }
+        startRefresh(debounce: false)
+    }
+
+    private func startRefresh(debounce: Bool) {
+        guard canvasTask == nil else { return }
+        issue = nil
+        canvasTask = Task { @MainActor in
+            // A cancelled task may have already been replaced by a newer refresh.
+            defer { if !Task.isCancelled { canvasTask = nil } }
+            do {
+                if debounce { try await Task.sleep(for: .milliseconds(400)) }
+                try Task.checkCancellation()
+                guard let login = try store.vault.load() else { throw SyncIssue.storage }
+                let result = try await store.sync(login,replacing:false,notify:CanvasRefresh.post)
+                if !Task.isCancelled { savedSnapshot = result }
+            } catch {
+                if !Task.isCancelled { issue = error as? SyncIssue ?? .offline }
+            }
         }
     }
     private func run(_ operation:@escaping @MainActor () async throws -> Void) {

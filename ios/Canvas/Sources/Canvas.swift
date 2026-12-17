@@ -1555,6 +1555,8 @@ struct PersonalStore {
         var next = login
         next.background = background
         try JSONEncoder().encode(latest).write(to:file(next),options:protection(next))
+        // Alert preferences live in the snapshot. Only rewrite Keychain for a protection change.
+        guard (login.background == true) != background else { return latest }
         do { try vault.save(next) }
         catch {
             try JSONEncoder().encode(prior).write(to:file(login),options:protection(login))

@@ -4,6 +4,9 @@ private struct FixtureVault: Vault {
 }
 private struct FixtureTransport: CanvasTransport {
     func send(_ request:URLRequest) async throws -> (Data,HTTPURLResponse) {
+        if CommandLine.arguments.contains("slowCanvas") {
+            try await Task.sleep(for: .seconds(30))
+        }
         let url = request.url!
         let payload: String
         switch url.lastPathComponent {

@@ -1,5 +1,29 @@
 import XCTest
 final class DisclosureTests:XCTestCase {
+    func testSlowCanvasSettings() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout:12))
+        app.terminate()
+        app.launchArguments = ["slowCanvas"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Refreshing"].waitForExistence(timeout:8))
+        let gear = app.buttons["Settings"]
+        XCTAssertTrue(gear.isEnabled)
+        gear.tap()
+        let feedback = app.switches["Sync feedback"]
+        for _ in 0..<5 where !feedback.exists || !feedback.isHittable { app.swipeUp() }
+        XCTAssertTrue(feedback.isEnabled)
+        feedback.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
+        let enabled = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == '1'"),object:feedback)
+        XCTAssertEqual(XCTWaiter.wait(for:[enabled],timeout:3),.completed)
+        let done = app.navigationBars.buttons["Done"]
+        XCTAssertTrue(done.isEnabled)
+        done.tap()
+        XCTAssertTrue(app.buttons["Refreshing"].waitForExistence(timeout:4))
+    }
+
     func testFeedback() {
         let app = XCUIApplication()
         app.launch()
