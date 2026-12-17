@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.7
+
+- Use a fictional student name in the bundled demo and generated sample data. Existing Canvas accounts and saved grades are unchanged.
+
 ## 1.17.6
 
 - Load all pages of Canvas grades and recover older scores from each class’s assignments. The grade editor and dashboard now include work that fell off the first page. Existing scores in the assignment cache do not trigger new-grade alerts.
