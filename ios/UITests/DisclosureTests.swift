@@ -248,6 +248,36 @@ extension DisclosureTests {
 }
 
 extension DisclosureTests {
+    func testPrivateBackups() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:12))
+        settings.tap()
+        let link = app.buttons["Private iCloud backups"]
+        if !link.isHittable { app.swipeUp() }
+        XCTAssertTrue(link.wait(for:\.isHittable, toEqual:true, timeout:6))
+        link.tap()
+        let toggle = app.switches["Automatic backups"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout:6))
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.94,dy:0.5)).tap()
+        let now = app.buttons["Back up now"]
+        XCTAssertTrue(now.waitForExistence(timeout:6))
+        now.tap()
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.94,dy:0.5)).tap()
+        XCTAssertTrue(now.waitForNonExistence(timeout:5))
+        app.buttons["Load backup history"].tap()
+        let versions = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Restore…'"))
+        XCTAssertEqual(versions.count, 2)
+        versions.firstMatch.tap()
+        app.alerts.buttons["Cancel"].tap()
+        versions.firstMatch.tap()
+        app.alerts.buttons["Restore backup"].tap()
+        XCTAssertTrue(app.staticTexts["Restored. Your previous work is in Recovery points."].waitForExistence(timeout:6))
+    }
+
     func testRecovery() {
         let app = XCUIApplication()
         app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString

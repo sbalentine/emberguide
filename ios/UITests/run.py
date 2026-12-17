@@ -13,7 +13,13 @@ with tempfile.TemporaryDirectory(prefix='EmberGuideUI-') as tmp:
         shutil.copy(source/name,root/name)
     shutil.copytree(harness/'EmberGuide.xcodeproj',root/'EmberGuide.xcodeproj')
     shutil.copy(harness/'DisclosureTests.swift',root)
+    # Keep even manual interactions in this disposable app away from real private backups.
+    backup = root/'Canvas/Sources/PrivateBackups.swift'
+    code = backup.read_text()
+    if code.count('cloud: CloudKitBackups()') != 1: raise ValueError('Check the private backup fixture')
+    backup.write_text(code.replace('cloud: CloudKitBackups()', 'cloud: FixtureBackupCloud()'))
     app = (source/'Preview.swift').read_text()
+    app = app.replace('appendingPathComponent("CanvasPersonal",', 'appendingPathComponent("CanvasPersonal" + (ProcessInfo.processInfo.environment["FIXTURE_SLOT"] ?? ""),')
     for old,new in [('vault:DeviceVault()', 'vault:FixtureVault()'),('transport:DirectTransport()', 'transport:FixtureTransport()')]:
         if app.count(old) != 1: raise ValueError('Review the simulator fixture before running')
         app = app.replace(old,new)
