@@ -90,7 +90,7 @@ class AiAssistantTest < Minitest::Test
   def sample_data
     now = Time.now
     {
-      "profile" => { "short_name" => "Emberlynn Test" },
+      "profile" => { "short_name" => "Avery Test" },
       "updated_at" => now.iso8601,
       "courses" => [{ "id" => 7, "name" => "Science 6" }],
       "course_names" => { "7" => "Science" },
@@ -212,7 +212,7 @@ class AiAssistantTest < Minitest::Test
     system, question = sent["body"]["messages"]
     assert_equal "system", system["role"]
     assert_includes system["content"], "You are Spark"
-    assert_includes system["content"], "for Emberlynn"
+    assert_includes system["content"], "for Avery"
     assert_includes system["content"], "Announcement: ‼️ Benchmark Friday ‼️"
     assert_includes system["content"], 'briefly suggest turning on "Search the web"'
     assert_includes system["content"], "Do not use LaTeX, math delimiters, HTML, or Markdown tables"

@@ -149,7 +149,7 @@ class AppTest < Minitest::Test
   def test_dashboard_assignments_open_their_saved_instructions
     due = (Time.now + 3600).iso8601
     data = {
-      "profile" => { "short_name" => "Emberlynn" },
+      "profile" => { "short_name" => "Avery" },
       "courses" => [{ "id" => 1, "name" => "Math" }],
       "course_names" => { "1" => "Math" },
       "missing" => [{ "id" => 10, "course_id" => 1, "name" => "Fractions <quiz>", "due_at" => due,
@@ -175,7 +175,7 @@ class AppTest < Minitest::Test
 
   def test_next_actions_show_all_caught_up_instead_of_zero_counts
     data = {
-      "profile" => { "short_name" => "Emberlynn" },
+      "profile" => { "short_name" => "Avery" },
       "courses" => [],
       "course_names" => {},
       "missing" => [],
@@ -248,7 +248,7 @@ class AppTest < Minitest::Test
 
   def test_dashboard_renders_grade_snapshot_with_whole_percentage_and_letter
     data = {
-      "profile" => { "short_name" => "Emberlynn" },
+      "profile" => { "short_name" => "Avery" },
       "courses" => [{ "id" => 1, "name" => "6th Grade Science" }],
       "course_names" => { "1" => "6th Grade Science" },
       "missing" => [],

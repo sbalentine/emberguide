@@ -1,0 +1,1 @@
+Fixture resources live in the Core target; this placeholder keeps the test resource directory present.

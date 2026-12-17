@@ -3,6 +3,8 @@ data/
 options.json
 canvas_cache.json
 !emberguide/demo/canvas_cache.json
+!ios/Core/Resources/canvas_cache.json
+!ios/Core/Tests/EmberGuideCoreTests/Resources/canvas_cache.json
 
 # Local runtime data
 tmp/
@@ -28,3 +30,13 @@ vendor/bundle/
 
 # Automated testing tools
 .playwright-mcp
+
+# Swift
+.build/
+*.o
+*.pcm
+
+# Local Qwen build, dashboard, and per-attempt logs
+/ios/Qwen/.run/
+/ios/Qwen/__pycache__/
+/ios/Signing.local.xcconfig

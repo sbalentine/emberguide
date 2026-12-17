@@ -1,0 +1,36 @@
+# EmberGuide · Personal TestFlight build
+
+See the [family sync guide](CLOUDKIT.md) and the [Build 9 device checklist](BUILD-9.md). Use synthetic data in automated tests. The EmberGuide-Internal scheme enables the personal dashboard. The demo dashboard also supports local to-dos.
+
+## Archive for your own iPhone
+
+1. Open EmberGuide.xcodeproj. Select the EmberGuide target, Signing & Capabilities, All. Keep automatic signing enabled. Create the ignored file `ios/Signing.local.xcconfig` with one assignment per line for `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER`.
+2. Confirm that the configured bundle identifier is the identifier you want. If you already have an App Store Connect record, match its bundle ID. The current version is 0.1.0 (13). Increment the build for repeat uploads.
+3. Select the shared **EmberGuide-Internal** scheme and Any iOS Device. This scheme archives an optimized InternalBeta configuration with personal Canvas access and on-device Spark.
+4. Choose Product → Archive. In Organizer select Distribute App → TestFlight Internal Only. Use a matching App Store Connect record and complete any signing, compliance or account prompts. Keep this build for your own account.
+5. After processing, add the build to an internal group containing only you. Install from TestFlight on the iPhone.
+
+The regular EmberGuide scheme archives Release with Spark and demo data. It omits personal token entry. Debug includes both features. Public Canvas distribution requires school-approved OAuth and a secure token exchange outside the app. Never package a developer secret or ask others for tokens.
+
+## Device checks
+
+- Start in demo mode. Tap the sparkle icon to ask a question. On supported iOS 26+ devices, enable Apple Intelligence and let the model finish downloading. Check the fallback list with Apple Intelligence unavailable.
+- Tap Canvas. Enter only your school's trusted HTTPS origin and your own short-lived token if permitted. Verify the displayed host before testing. Confirm the profile, then connect and sync. Compare courses, assignment scores and due dates with Canvas.
+- Try pull-to-refresh and foreground refresh. Then enable airplane mode, quit and reopen. Check the last successful data and warning. Reconnect and refresh.
+- Open Spark from the personal dashboard. Search for an older graded assignment and a recent comment. Ask about the assignment, expand **Sources used** and check the cited details. Follow-ups can include excerpts from the last three exchanges. Saved answers stay on this device. The evidence list and parent preferences last for the session.
+- In **Study tools**, try a homework budget, review yesterday’s dated work, and practice from a lesson. Select a class under **Grade goals**. Compare its estimated average with the eligible scores and category weights. A pending assignment should only change the projection. No score is written back.
+- Opening Spark checks Canvas for recent announcements and accessible module materials. Automatic discovery prioritizes modules near assignment due dates. It takes up to five recent announcements and four resource requests per course, with 24 resource requests overall. It can follow one level of same-course Canvas page links. A posting date alone never confirms an exam date. Use **Add a Canvas lesson** for material outside those limits.
+- Hide a class, reopen Spark and verify its sources and related saved answers disappear. With the phone offline, check that saved assignments remain searchable. Newly discovered lesson text is session-only.
+- Disconnect and relaunch. Verify the local account and snapshot are gone. Revoke the test token separately in Canvas.
+
+Canvas reads active courses and published assignments with embedded submissions. Outstanding status is inferred. Planner notes, teacher-specific grade calculations and local demo edits do not sync. Check device behavior after each release.
+
+## Automated verification
+
+Run `swift test --package-path Core` and `swift test --package-path Canvas` separately. Canvas tests use in-memory credentials and synthetic network responses.
+
+Run `python3 UITests/run.py "iPhone Duo"` from this directory for simulator workflow tests. It uses a temporary project with a separate bundle identifier, an in-memory login fixture and synthetic transport. The release project does not include these fixtures.
+
+## Try My To-Dos
+
+Add a note with a title and due date, optionally choosing a course and adding details. Use the pencil to edit it. Tap the circle to complete it, then expand Completed and tap its checkmark to reopen it. Changes persist in the app’s local demo preferences. Relative dates use the snapshot date in Pacific time.

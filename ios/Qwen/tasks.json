@@ -1,0 +1,68 @@
+[
+  {
+    "id": "IOS-105",
+    "name": "SubmissionCompletion",
+    "title": "Determine completion from submission status",
+    "reference": "emberguide/lib/helpers.rb",
+    "lines": [
+      416,
+      420
+    ],
+    "signature": "public static func isComplete(_ status: String) -> Bool",
+    "requirements": "Use the status string already computed by SubmissionLabel. Only the two incomplete states return false.",
+    "checks": [
+      "XCTAssertFalse(SubmissionCompletion.isComplete(\"missing-status\"))",
+      "XCTAssertFalse(SubmissionCompletion.isComplete(\"not-submitted\"))",
+      "XCTAssertTrue(SubmissionCompletion.isComplete(\"late-status\"))",
+      "XCTAssertTrue(SubmissionCompletion.isComplete(\"graded\"))"
+    ],
+    "allowed_files": [
+      "Sources/SubmissionCompletion.swift",
+      "Tests/EmberGuideCoreTests/SubmissionCompletionTests.swift"
+    ]
+  },
+  {
+    "id": "IOS-106",
+    "name": "ReviewUpdate",
+    "title": "Reject hidden or changed grade reviews",
+    "reference": "emberguide/lib/grade_reviews.rb",
+    "lines": [
+      147,
+      159
+    ],
+    "signature": "public static func allowed(_ eligible: Bool, hidden: Bool, score: Double, possible: Double, currentScore: Double, currentPossible: Double) -> Bool",
+    "requirements": "Inputs are already validated finite numbers. Require eligibility, visible grade and exact match for both numbers.",
+    "checks": [
+      "XCTAssertEqual(ReviewUpdate.allowed(true, hidden: false, score: 4, possible: 10, currentScore: 4, currentPossible: 10), true)",
+      "XCTAssertEqual(ReviewUpdate.allowed(false, hidden: false, score: 4, possible: 10, currentScore: 4, currentPossible: 10), false)",
+      "XCTAssertEqual(ReviewUpdate.allowed(true, hidden: true, score: 4, possible: 10, currentScore: 4, currentPossible: 10), false)",
+      "XCTAssertEqual(ReviewUpdate.allowed(true, hidden: false, score: 4, possible: 10, currentScore: 4, currentPossible: 11), false)",
+      "XCTAssertEqual(ReviewUpdate.allowed(true, hidden: false, score: 4, possible: 10, currentScore: 5, currentPossible: 10), false)"
+    ],
+    "allowed_files": [
+      "Sources/ReviewUpdate.swift",
+      "Tests/EmberGuideCoreTests/ReviewUpdateTests.swift"
+    ]
+  },
+  {
+    "id": "IOS-107",
+    "name": "ReviewTimestamp",
+    "title": "Preserve the first review timestamp",
+    "reference": "emberguide/lib/grade_reviews.rb",
+    "lines": [
+      160,
+      161
+    ],
+    "signature": "public static func updated(_ previous: String?, reviewed: Bool, now: String) -> String?",
+    "requirements": "Use the provided timestamp. Retain an existing value on repeated review. Clear on undo.",
+    "checks": [
+      "XCTAssertEqual(ReviewTimestamp.updated(nil, reviewed: true, now: \"new\"), \"new\")",
+      "XCTAssertEqual(ReviewTimestamp.updated(\"old\", reviewed: true, now: \"new\"), \"old\")",
+      "XCTAssertNil(ReviewTimestamp.updated(\"old\", reviewed: false, now: \"new\"))"
+    ],
+    "allowed_files": [
+      "Sources/ReviewTimestamp.swift",
+      "Tests/EmberGuideCoreTests/ReviewTimestampTests.swift"
+    ]
+  }
+]

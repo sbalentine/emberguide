@@ -1,0 +1,32 @@
+private struct FixtureVault: Vault {
+    func load() throws -> Login? { Login(origin:"https://example.invalid",token:UUID().uuidString,expiry:nil,account:1,slot:UUID(uuidString:ProcessInfo.processInfo.environment["FIXTURE_SLOT"] ?? "00000000-0000-0000-0000-000000000031")!,background:false) }
+    func save(_ login:Login?) throws {}
+}
+private struct FixtureTransport: CanvasTransport {
+    func send(_ request:URLRequest) async throws -> (Data,HTTPURLResponse) {
+        let url = request.url!
+        let payload: String
+        switch url.lastPathComponent {
+        case "school.ics": payload = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Assembly\nDTSTART:20270302\nEND:VEVENT\nEND:VCALENDAR"
+        case "lab-page": payload = #"{"body":"<p>Measure the water temperature.</p>"}"#
+        case "99": payload = #"{"id":99,"url":"https://example.invalid/files/99/download","size":12,"content-type":"text/plain"}"#
+        case "download": payload = "Lab handout."
+        case "discussion_topics": payload = "[]"
+        case "modules": payload = #"[{"id":1,"name":"Experiments","items":[{"id":3,"type":"Assignment","title":"Science lab","content_id":2},{"id":5,"type":"Page","title":"Lab instructions","page_url":"lab-page"},{"id":7,"type":"File","title":"Lab notes","content_id":99}]},{"id":2,"name":"Next unit","state":"locked"}]"#
+        case "submissions": payload = url.path.contains("/1/") ? #"[{"user_id":1,"assignment_id":2,"submission_comments":[{"id":33,"author_id":12,"comment":"Excellent experiment"}]}]"# : "[]"
+        case "profile": payload = #"{"id":1,"name":"Sample Student"}"#
+        case "courses": payload = #"[{"id":1,"name":"Science","enrollments":[{"type":"student"}]},{"id":2,"name":"History","enrollments":[{"type":"student","current_period_computed_current_score":"88","current_period_computed_current_grade":"B+"}]},{"id":3,"name":"Advisement","hide_final_grades":true},{"id":4,"name":"English"}]"#
+        case "enrollments": payload = #"[{"user_id":1,"course_id":4,"type":"StudentEnrollment","grades":{"current_score":"94","current_grade":"A"}}]"#
+        default: payload = (url.path.contains("/3/") || url.path.contains("/4/")) ? "[]" : url.path.contains("/2/") ? #"[{"id":5,"name":"Essay","description":"Compare two sources","due_at":"2027-01-06T21:00:00Z"}]"# : #"[{"id":2,"name":"Science lab","due_at":"2027-01-06T21:00:00Z","submission":{"missing":true,"score":0,"graded_at":"2026-12-11T12:00:00Z"},"points_possible":20,"description":"<h2>Materials</h2><p>Bring a notebook</p>"},{"id":7,"name":"Field notes","due_at":"2027-01-06T21:00:00Z","points_possible":10,"submission":{"score":9,"graded_at":"2026-12-10T12:00:00Z"}},{"id":8,"name":"Energy","points_possible":10,"submission":{"score":8,"graded_at":"2026-12-08T12:00:00Z"}},{"id":3,"name":"Locked quiz","due_at":"TomorrowDate","locked_for_user":true,"description":"Hidden instructions"}]"#
+        }
+        let day = Calendar.current.startOfDay(for:Date())
+        let iso = ISO8601DateFormatter()
+        let sample = payload
+            .replacingOccurrences(of:"2026-12-11T12:00:00Z",with:iso.string(from:day.addingTimeInterval(-36000)))
+            .replacingOccurrences(of:"2026-12-10T12:00:00Z",with:iso.string(from:day.addingTimeInterval(-172800)))
+            .replacingOccurrences(of:"2026-12-08T12:00:00Z",with:iso.string(from:day.addingTimeInterval(-950400)))
+            .replacingOccurrences(of:"2027-01-06T21:00:00Z",with:iso.string(from:day.addingTimeInterval(72000)))
+            .replacingOccurrences(of:"TomorrowDate",with:iso.string(from:day.addingTimeInterval(126000)))
+        return (Data(sample.utf8), HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil)!)
+    }
+}
