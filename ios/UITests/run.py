@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory(prefix='EmberGuideUI-') as tmp:
     root = Path(tmp)
     for folder in ['Core','Canvas','Assets.xcassets']:
         shutil.copytree(source/folder,root/folder,ignore=shutil.ignore_patterns('.build','.swiftpm'))
-    for name in ['PrivacyInfo.xcprivacy','Refresh.plist']:
+    for name in ['PrivacyInfo.xcprivacy','Refresh.plist','FamilySync.swift']:
         shutil.copy(source/name,root/name)
     shutil.copytree(harness/'EmberGuide.xcodeproj',root/'EmberGuide.xcodeproj')
     shutil.copy(harness/'DisclosureTests.swift',root)

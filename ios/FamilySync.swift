@@ -1,0 +1,338 @@
+#if DEBUG || PERSONAL_BETA
+  import CloudKit
+  import SwiftUI
+
+  @MainActor final class FamilySync: NSObject, ObservableObject, CKSyncEngineDelegate {
+    static let shared = FamilySync()
+    lazy var container = CKContainer.default()
+    @Published var status = "On this device only"
+    @Published var invitation: CKShare.Metadata?
+    @Published var share: CKShare?
+    @Published var busy = false
+    @Published var journal = WorkspaceJournal()
+    @Published var engine: CKSyncEngine?
+    private var store: PersonalStore!
+    private var slot: UUID!
+    private var zone: CKRecordZone.ID!
+    private var url: URL!
+    private var defaultsKey: String { "family." + slot.uuidString }
+    var owner: Bool { zone?.ownerName == CKCurrentUserDefaultName }
+    private var database: CKDatabase {
+      owner ? container.privateCloudDatabase : container.sharedCloudDatabase
+    }
+    func stop() {
+      if let previous = engine { Task { await previous.cancelOperations() } }
+      engine = nil
+      journal = WorkspaceJournal()
+      zone = nil
+      share = nil
+      status = "On this device only"
+    }
+    func disable() {
+      UserDefaults.standard.set(true, forKey: defaultsKey + ".paused")
+      stop()
+    }
+    func connect(_ store: PersonalStore, enable: Bool = false, invite: CKShare.Metadata? = nil)
+      async
+    {
+      guard !busy else { return }
+      busy = true
+      defer { busy = false }
+      do {
+        guard let login = try store.vault.load() else {
+          stop()
+          return
+        }
+        if slot != login.slot { stop() }
+        self.store = store
+        slot = login.slot
+        let defaults = UserDefaults.standard
+        let prior = defaults.stringArray(forKey: defaultsKey)
+        guard
+          enable || invite != nil
+            || (prior != nil && !defaults.bool(forKey: defaultsKey + ".paused"))
+        else { return }
+        let id = RestorePoint(try store.restore(login)).workspaceID
+        let name = "Family-" + id
+        let user = try await container.userRecordID().recordName
+        guard prior == nil || prior?.first == user else {
+          stop()
+          status = "Paused. Return to the original iCloud account."
+          return
+        }
+        var ownerName = prior?.last ?? CKCurrentUserDefaultName
+        if let invite {
+          guard invite.share.recordID.zoneID.zoneName == name,
+            invite.participantPermission == .readWrite
+          else { throw SyncIssue.changed }
+          let accepted = try await container.accept(invite)
+          ownerName = accepted.recordID.zoneID.ownerName
+          invitation = nil
+          stop()
+        } else if prior == nil {
+          // A returning participant must not silently create a second, private workspace.
+          let matches = try await container.sharedCloudDatabase.allRecordZones().filter {
+            $0.zoneID.zoneName == name
+          }
+          guard matches.count <= 1 else { throw SyncIssue.changed }
+          if let shared = matches.first { ownerName = shared.zoneID.ownerName }
+        }
+        guard try store.vault.load()?.slot == login.slot else { throw SyncIssue.changed }
+        if engine == nil {
+          zone = .init(zoneName: name, ownerName: ownerName)
+          url = store.folder.appendingPathComponent(id + "." + user + "." + ownerName + ".sync")
+          journal =
+            FileManager.default.fileExists(atPath: url.path)
+            ? try JSONDecoder().decode(WorkspaceJournal.self, from: Data(contentsOf: url))
+            : WorkspaceJournal()
+          if journal.slot != login.slot {
+            // Missing rows after reconnecting Canvas are not deletions.
+            journal.baseline = [:]
+            journal.staged = nil
+            journal.slot = login.slot
+          }
+          let state = try journal.engineState.map {
+            try JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0)
+          }
+          if owner && state == nil {
+            do { _ = try await database.recordZone(for: zone) } catch let error as CKError
+              where error.code == .zoneNotFound || error.code == .unknownItem
+            {
+              _ = try await database.save(CKRecordZone(zoneID: zone))
+            }
+          }
+          guard try store.vault.load()?.slot == login.slot else { throw SyncIssue.changed }
+          defaults.set(false, forKey: defaultsKey + ".paused")
+          defaults.set([user, ownerName], forKey: defaultsKey)
+          engine = CKSyncEngine(
+            .init(database: database, stateSerialization: state, delegate: self))
+          UIApplication.shared.registerForRemoteNotifications()
+        }
+        guard let engine else { return }
+        status = "Syncing…"
+        try capture()
+        try await engine.fetchChanges()
+        guard engine === self.engine else { return }
+        try apply()
+        try await engine.sendChanges()
+        guard engine === self.engine else { return }
+        status =
+          journal.pending.isEmpty
+          ? "Synced at " + Date().formatted(date: .omitted, time: .shortened) : "Changes pending"
+      } catch { status = "Sync paused. Check iCloud, network and Canvas account. Retry to sync." }
+    }
+    private func persist() throws {
+      try JSONEncoder().encode(journal).write(to: url, options: [.atomic, .completeFileProtection])
+    }
+    private func current() throws -> SchoolSnapshot {
+      guard let login = try store.vault.load(), login.slot == slot else { throw SyncIssue.changed }
+      return try store.restore(login)
+    }
+    func changed() {
+      guard engine != nil else { return }
+      do { try capture() } catch { status = "Local changes awaiting sync" }
+    }
+    private func capture() throws {
+      let point = RestorePoint(try current())
+      let rows = try point.rows()
+      guard zone.zoneName == "Family-" + point.workspaceID else { throw SyncIssue.changed }
+      if journal.staged == rows { journal.baseline = rows }
+      journal.staged = nil
+      if journal.backups.isEmpty { journal.backups.append(point) }
+      if rows != journal.baseline {
+        if !journal.baseline.isEmpty { remember(try point.replacingRows(journal.baseline)) }
+        try journal.capture(rows)
+      }
+      try persist()
+      if !journal.pending.isEmpty {
+        status = "Changes pending"
+        engine?.state.add(
+          pendingRecordZoneChanges: journal.pending.map {
+            .saveRecord(.init(recordName: $0, zoneID: zone))
+          })
+      }
+    }
+    private func remember(_ point: RestorePoint) {
+      journal.backups.insert(point, at: 0)
+      if journal.backups.count > 21 { journal.backups.remove(at: 20) }
+    }
+    private func apply() throws {
+      try capture()
+      let data = try current()
+      let point = RestorePoint(data)
+      let rows = try journal.merged()
+      guard rows != journal.baseline else { return }
+      let updated = try point.replacingRows(rows).applying(to: data)
+      let projected = try RestorePoint(updated).rows()
+      guard projected != journal.baseline else { return }
+      remember(point)
+      journal.staged = projected
+      try persist()
+      guard let login = try store.vault.load(), login.slot == slot else { throw SyncIssue.changed }
+      try JSONEncoder().encode(updated).write(
+        to: store.file(login), options: store.protection(login))
+      journal.baseline = projected
+      journal.staged = nil
+      try persist()
+      NotificationCenter.default.post(name: .familyChanged, object: nil)
+    }
+    func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+      guard syncEngine === engine else { return }
+      do {
+        switch event {
+        case .accountChange:
+          stop()
+          status = "iCloud account changed. Sync paused."
+        case .stateUpdate(let update):
+          journal.engineState = try JSONEncoder().encode(update.stateSerialization)
+          try persist()
+        case .fetchedDatabaseChanges(let changes):
+          if changes.deletions.contains(where: { $0.zoneID == zone }) {
+            stop()
+            status = "Workspace unavailable"
+          }
+        case .fetchedRecordZoneChanges(let changes):
+          for change in changes.modifications
+          where change.record.recordID.zoneID == zone && change.record.recordType == "FamilyEdit" {
+            guard let data = change.record["payload"] as? Data else { throw SyncIssue.changed }
+            let edit = try JSONDecoder().decode(WorkspaceEdit.self, from: data)
+            guard edit.id == change.record.recordID.recordName, edit.clock >= 0,
+              edit.clock < Int.max - 1
+            else { throw SyncIssue.changed }
+            journal.edits[edit.id] = edit
+            journal.pending.remove(edit.id)
+          }
+          try persist()
+        case .didFetchChanges: try apply()
+        case .sentRecordZoneChanges(let sent):
+          for record in sent.savedRecords { journal.pending.remove(record.recordID.recordName) }
+          for failure in sent.failedRecordSaves where failure.error.code == .serverRecordChanged {
+            if let remote = failure.error.serverRecord,
+              remote["payload"] as? Data == failure.record["payload"] as? Data
+            {
+              journal.pending.remove(failure.record.recordID.recordName)
+              syncEngine.state.remove(pendingRecordZoneChanges: [
+                .saveRecord(failure.record.recordID)
+              ])
+            }
+          }
+          try persist()
+          status = journal.pending.isEmpty ? "Synced" : "Changes pending"
+        default: break
+        }
+      } catch { status = "Couldn’t apply changes. Check recovery points and retry." }
+    }
+    func nextRecordZoneChangeBatch(
+      _ context: CKSyncEngine.SendChangesContext, syncEngine: CKSyncEngine
+    ) async -> CKSyncEngine.RecordZoneChangeBatch? {
+      guard syncEngine === engine, (try? current()) != nil else { return nil }
+      let pending = syncEngine.state.pendingRecordZoneChanges.filter {
+        guard case .saveRecord(let id) = $0 else { return false }
+        return id.zoneID == zone && journal.pending.contains(id.recordName)
+          && context.options.scope.contains($0)
+      }
+      guard !pending.isEmpty else { return nil }
+      let edits = journal.edits.filter { journal.pending.contains($0.key) }
+      return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: pending) { id in
+        guard let edit = edits[id.recordName] else { return nil }
+        let record = CKRecord(recordType: "FamilyEdit", recordID: id)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let payload = try? encoder.encode(edit) else { return nil }
+        record["payload"] = payload
+        return record
+      }
+    }
+    func invite() async {
+      guard owner, engine != nil else { return }
+      do {
+        let id = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zone)
+        do { share = try await database.record(for: id) as? CKShare } catch let error as CKError
+          where error.code == .unknownItem
+        {
+          let new = CKShare(recordZoneID: zone)
+          new.publicPermission = .none
+          new[CKShare.SystemFieldKey.title] = "EmberGuide Family"
+          share = try await database.save(new) as? CKShare
+        }
+      } catch { status = "Unable to open family invitations" }
+    }
+  }
+  extension Notification.Name { static let familyChanged = Notification.Name("familyChanged") }
+  final class FamilyAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+      _ application: UIApplication, configurationForConnecting session: UISceneSession,
+      options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+      let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+      config.delegateClass = FamilyScene.self
+      return config
+    }
+  }
+  final class FamilyScene: NSObject, UIWindowSceneDelegate {
+    func scene(
+      _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
+    ) {
+      if let metadata = options.cloudKitShareMetadata { FamilySync.shared.invitation = metadata }
+    }
+    func windowScene(
+      _ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata
+    ) { FamilySync.shared.invitation = metadata }
+  }
+  struct FamilyInvite: UIViewControllerRepresentable {
+    let share: CKShare
+    func makeUIViewController(context: Context) -> UICloudSharingController {
+      let view = UICloudSharingController(share: share, container: FamilySync.shared.container)
+      view.availablePermissions = [.allowPrivate, .allowReadWrite]
+      return view
+    }
+    func updateUIViewController(_ view: UICloudSharingController, context: Context) {}
+  }
+  struct FamilySettings: View {
+    let store: PersonalStore
+    let restore: (RestorePoint) throws -> Void
+    @ObservedObject private var sync = FamilySync.shared
+    @State private var selected: RestorePoint?
+    var body: some View {
+      Section("iCloud & family") {
+        Text(sync.status).font(.footnote)
+        if sync.engine == nil {
+          Button("Enable iCloud and merge local work") {
+            Task { await sync.connect(store, enable: true) }
+          }
+        } else {
+          Button("Sync now") { Task { await sync.connect(store) } }
+          if sync.owner { Button("Invite family") { Task { await sync.invite() } } }
+          DisclosureGroup("Local sync snapshots") {
+            ForEach(sync.journal.backups) { point in
+              Button(
+                point.created.formatted(date: .abbreviated, time: .standard)
+                  + " · \(point.assignments) assignments"
+              ) { selected = point }
+            }
+          }
+          Button("Pause on this device") { sync.disable() }
+        }
+        Text(
+          "Sync local work, grades, calendar and preferences for this Canvas student. Invited family members can edit everything shared. Tokens stay on this device."
+        ).font(.caption)
+      }.disabled(sync.busy)
+        .sheet(
+          isPresented: Binding(get: { sync.share != nil }, set: { if !$0 { sync.share = nil } })
+        ) {
+          if let share = sync.share { FamilyInvite(share: share) }
+        }
+        .confirmationDialog(
+          "Replace local work and sync the restored version?",
+          isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+          titleVisibility: .visible, presenting: selected
+        ) { point in
+          Button("Restore and sync", role: .destructive) {
+            do { try restore(point) } catch {
+              sync.status = "Restore failed. Check space in Recovery points."
+            }
+          }
+        }
+    }
+  }
+#endif

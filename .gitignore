@@ -35,3 +35,8 @@ vendor/bundle/
 .build/
 *.o
 *.pcm
+
+# Local Qwen build, dashboard, and per-attempt logs
+/ios/Qwen/.run/
+/ios/Qwen/__pycache__/
+/ios/Signing.local.xcconfig

@@ -16,7 +16,7 @@ final class DashboardSnapshotTests: XCTestCase {
         let cache = try DashboardDecoder.decode(data: data)
         XCTAssertEqual(cache.courses.count, 6)
         XCTAssertEqual(cache.courses.first?.name, "Language Arts")
-        XCTAssertEqual(cache.profile?.name, "Emberlynn")
+        XCTAssertEqual(cache.profile?.name, "Avery")
         XCTAssertEqual(cache.grades.count, 65)
         XCTAssertEqual(cache.missing.count, 0)
         XCTAssertEqual(cache.upcoming.count, 3)
@@ -81,7 +81,7 @@ final class DashboardSnapshotTests: XCTestCase {
         let data = try Data(contentsOf: fixtureURL)
         let cache = try DashboardDecoder.decode(data: data)
         XCTAssertEqual(cache.profile?.id, 1)
-        XCTAssertEqual(cache.profile?.name, "Emberlynn")
-        XCTAssertEqual(cache.profile?.shortName, "Emberlynn")
+        XCTAssertEqual(cache.profile?.name, "Avery")
+        XCTAssertEqual(cache.profile?.shortName, "Avery")
     }
 }

@@ -394,6 +394,23 @@ struct CanvasCourse: Codable, Identifiable {
     var items: [WorkItem]
     var adjusted:Bool { items.contains { $0.adjustment != nil || ($0.id < 0 && $0.submission?.score != nil) } }
     var id: Int { info.id }
+    // Match the Ruby grade editor without changing sync or calculation order.
+    var newestAssignments: [WorkItem] {
+        let plain = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions.insert(.withFractionalSeconds)
+        func date(_ raw: String?) -> Date? {
+            guard let raw else { return nil }
+            return plain.date(from: raw) ?? fractional.date(from: raw)
+        }
+        return items.map { item in
+            (item: item, date: date(item.submission?.graded_at) ?? date(item.due_at) ?? .distantPast)
+        }.sorted { lhs, rhs in
+            if lhs.date != rhs.date { return lhs.date > rhs.date }
+            return lhs.item.name > rhs.item.name
+        }.map(\.item)
+    }
+
     func displayGrade(for student: Int) -> ClassInfo.PublishedGrade? {
         if !adjusted, let grade = info.publishedGrade(for:student) { return grade }
         guard id < 0 || info.enrollments?.contains(where:{ $0.matches(student,course:id) }) == true else { return nil }
@@ -485,6 +502,7 @@ extension CanvasAPI {
     struct Lesson {
         let text:String
         let assignmentID:Int?
+        var links:[String] = []
     }
     func attachment(_ item:CourseModule.Item,course:Int) async throws -> (Data,Bool) {
         struct Metadata:Decodable {
@@ -551,7 +569,8 @@ extension CanvasAPI {
         let (record,_):(Record,String?) = try await get(url,path:path)
         guard record.published != false,record.locked_for_user != true else { throw SyncIssue.forbidden }
         let html = item.type == "Quiz" ? record.description : (item.type == "Page" ? record.body : record.message)
-        return Lesson(text:CanvasInstructions.plain(html ?? ""),assignmentID:record.assignment_id.flatMap { $0 > 0 ? $0 : nil })
+        return Lesson(text:CanvasInstructions.plain(html ?? ""),assignmentID:record.assignment_id.flatMap { $0 > 0 ? $0 : nil },
+                      links:SparkPageLinks.extract(html ?? "",origin:login.origin,course:course))
     }
     func modules(course:Int) async throws -> [CourseModule] {
         guard course > 0 else { throw SyncIssue.malformed }
@@ -1128,6 +1147,8 @@ struct PortableBackup {
 }
 
 struct RestorePoint:Codable,Identifiable {
+    // nil denotes a manual point, false retains a paused automatic point.
+    var automatic:Bool? = nil
     var id = UUID()
     var created = Date()
     let origin:String
@@ -1216,21 +1237,40 @@ extension PersonalStore {
         guard list.allSatisfy({$0.origin == login.origin && $0.account == login.account}) else { throw SyncIssue.changed }
         return list
     }
-    enum Recovery { case create, restore(UUID), remove(UUID), portable(RestorePoint) }
+    @MainActor func refreshAutomatic(_ login:Login,now:Date = Date(),calendar:Calendar = .current) throws {
+        var list = try points(for:login)
+        guard let index = list.firstIndex(where:{ $0.automatic == true }),
+              !calendar.isDate(list[index].created,inSameDayAs:now) else { return }
+        var point = RestorePoint(try restore(login))
+        point.created = now
+        point.automatic = true
+        list[index] = point
+        try JSONEncoder().encode(list).write(to:pointFile(login),options:[.atomic,.completeFileProtection])
+    }
+    enum Recovery { case automatic(Bool), create, restore(UUID), remove(UUID), portable(RestorePoint) }
     @MainActor func recover(_ action:Recovery,in snapshot:SchoolSnapshot) throws -> (SchoolSnapshot,[RestorePoint]) {
         guard let login = try vault.load(),login.account == snapshot.student.id,login.origin == snapshot.origin else { throw SyncIssue.changed }
         var list = try points(for:login)
         var data = try restore(login)
+        let manualCount = list.filter { $0.automatic == nil }.count
         switch action {
+        case let .automatic(enabled):
+            if let index = list.firstIndex(where:{ $0.automatic != nil }) {
+                list[index].automatic = enabled
+            } else if enabled {
+                var point = RestorePoint(data)
+                point.automatic = true
+                list.insert(point,at:0)
+            }
         case .create:
-            guard list.count < 5 else { throw SyncIssue.storage }
+            guard manualCount < 5 else { throw SyncIssue.storage }
             list.insert(RestorePoint(data),at:0)
         case let .remove(id):
             guard let index = list.firstIndex(where:{$0.id == id}) else { throw SyncIssue.changed }
             list.remove(at:index)
         case let .portable(point):
             // Save a rollback point before replacing any local work.
-            guard list.count < 5 else { throw SyncIssue.storage }
+            guard manualCount < 5 else { throw SyncIssue.storage }
             let applied = try point.applying(to:data)
             list.insert(RestorePoint(data),at:0)
             try JSONEncoder().encode(list).write(to:pointFile(login),options:[.atomic,.completeFileProtection])
@@ -1340,10 +1380,12 @@ struct PersonalStore {
         guard remove.isSubset(of:Set(latest.savedAnswers.map(\.id))) else { throw SyncIssue.changed }
         list.removeAll { remove.contains($0.id) }
         if var entry {
-            guard !entry.question.isEmpty,entry.question.count <= 600,!entry.answer.isEmpty,entry.answer.count <= 24000,
+            guard latest.updated == snapshot.updated, !entry.question.isEmpty,entry.question.count <= 600,!entry.answer.isEmpty,entry.answer.count <= 24000,
                   latest.visibleSnapshot.overview == snapshot.visibleSnapshot.overview,
                   latest.visibleSnapshot.sparkRows.map(\.id) == snapshot.visibleSnapshot.sparkRows.map(\.id) else { throw SyncIssue.changed }
-            entry.courses = Set(snapshot.visibleSnapshot.sparkRows.map { $0.course.id })
+            let visible = Set(latest.visibleSnapshot.courses.map(\.id))
+            guard entry.courses.isSubset(of:visible) else { throw SyncIssue.changed }
+            if entry.courses.isEmpty { entry.courses = Set(snapshot.visibleSnapshot.sparkRows.map { $0.course.id }) }
             list.removeAll { $0.id == entry.id }
             list.insert(entry,at:0)
         }
@@ -1499,7 +1541,7 @@ struct PersonalStore {
         try JSONEncoder().encode(latest).write(to:file(login),options:protection(login))
         return latest
     }
-    private func protection(_ login:Login) -> Data.WritingOptions {
+    func protection(_ login:Login) -> Data.WritingOptions {
         login.background == true ? [.atomic,.completeFileProtectionUntilFirstUserAuthentication] : [.atomic,.completeFileProtection]
     }
     @MainActor func configure(_ options:AlertOptions, background:Bool, in snapshot:SchoolSnapshot) throws -> SchoolSnapshot {
@@ -1630,6 +1672,9 @@ struct PersonalStore {
                 }
             }
         } catch { throw SyncIssue.storage }
+        // The protected points file can be unavailable during a locked background refresh.
+        // Keep the prior point intact and retry at the next successful sync.
+        try? refreshAutomatic(login)
         if changes != AlertChanges() { notify?(changes) }
         return value
     }
@@ -1665,4 +1710,315 @@ struct DailyReport {
     }
 }
 
+#endif
+
+// Retrieve from the full snapshot, but send only complete, bounded records to the local model.
+struct SparkQuery {
+    private static let filler: Set<String> = [
+        "what","which","who","when","where","why","how","is","are","was","were",
+        "the","a","an","of","for","in","on","at","to","by","with","about","or",
+        "do","does","did","can","could","please","tell","me","find","show","my","i","and","s"
+    ]
+    static func words(_ text:String) -> Set<String> {
+        let folded = text.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:.current)
+        return Set(folded.split { !$0.isLetter && !$0.isNumber }.map(String.init)).subtracting(filler)
+    }
+    let tokens:Set<String>
+    init(_ text:String) { tokens = Self.words(text) }
+    func matches(_ words:Set<String>) -> Bool { !tokens.isDisjoint(with:words) }
+    func rank(course:String,title:String,body:String) -> Int {
+        let name = Self.words(title)
+        let subject = Self.words(course)
+        var score = tokens.intersection(subject).count * 50 + tokens.intersection(name).count * 40
+        if !name.isEmpty && name.isSubset(of:tokens) { score += 80 }
+        if !subject.isEmpty && subject.isSubset(of:tokens) { score += 60 }
+        if !body.isEmpty { score += min(24,tokens.intersection(Self.words(body)).count * 6) }
+        return score
+    }
+}
+
+struct SparkLibrary {
+    struct Record {
+        let courseID:Int
+        let course:String
+        let title:String
+        var facts:String
+        var detail = ""
+        var priority = 0
+        var date = Date.distantPast
+        var summary = false
+        var pending = false
+        var missing = false
+        var graded = false
+        var feedback = false
+        var attached = false
+        var day:String?
+        var material = false
+        var impact:Double = 0
+        var assignment:Int?
+    }
+    struct Selection {
+        var json:String
+        var courses:Set<Int>
+        var evidence:[Record] = []
+    }
+    var records:[Record] = []
+    let updated:Date
+    #if DEBUG || PERSONAL_BETA
+    init(_ snapshot:SchoolSnapshot, grade:(CanvasCourse)->String? = { _ in nil }) {
+        updated = snapshot.updated
+        let comments = Dictionary(grouping:snapshot.messages ?? []) { "\($0.courseID):\($0.assignmentID)" }
+        for course in snapshot.visibleSnapshot.courses {
+            let name = course.info.name
+            var missing = 0, pending = 0, uncategorized = 0
+            let categories = course.weights?.categories ?? []
+            let math = SparkMath(course)
+            for item in course.items where item.published != false && item.locked_for_user != true && item.submission?.excused != true {
+                let mark = item.submission
+                let score = CourseGrade(course.info,item)
+                let absent = mark?.missing == true && item.adjustment != .ignored
+                let open = (item.pending || absent) && item.adjustment != .ignored
+                if absent { missing += 1 }
+                if open { pending += 1 }
+                let due = item.due
+                var facts = [String]()
+                if absent { facts.append("missing") }
+                else if open { facts.append("outstanding") }
+                if mark?.late == true { facts.append("late") }
+                if let due { facts.append("due " + due.formatted(date:.abbreviated,time:.shortened)) }
+                if let submitted = mark?.submitted_at { facts.append("submitted " + submitted) }
+                if item.adjustment == .ignored { facts.append("ignored for grading") }
+                else if item.adjustment != nil { facts.append("locally adjusted") }
+                if item.id < 0 { facts.append("local assignment") }
+                if item.omit_from_final_grade == true { facts.append("excluded from final grade") }
+                if let value = item.effectiveScore { facts.append("score " + value.formatted()) }
+                if let points = item.points_possible { facts.append("possible " + points.formatted()) }
+                if let score {
+                    facts.append(score.label)
+                    if let date = score.graded { facts.append("graded " + date.formatted(date:.abbreviated,time:.omitted)) }
+                    if let weights = course.weights {
+                        if let category = categories.first(where:{ $0.id == weights.assignments[String(item.id)] }) {
+                            facts.append(category.name + " " + category.percent + "%")
+                        } else { facts.append("uncategorized, excluded from weighted grade"); uncategorized += 1 }
+                    }
+                }
+                let messages = comments["\(course.id):\(item.id)"] ?? []
+                let feedback = messages.sorted { $0.date > $1.date }.map { "Feedback \($0.date): \($0.body)" }
+                let text = (feedback + [item.instructions.map { "Instructions: " + $0 } ?? ""]).joined(separator:"\n")
+                let effect = math.impact(item)
+                if let effect, score != nil {
+                    facts.append("Estimate change vs excluding this score: " + effect.formatted(.number.precision(.fractionLength(2))) + " percentage points")
+                }
+                let order = open ? (due ?? .distantFuture) : (score?.graded ?? due ?? .distantPast)
+                records.append(Record(courseID:course.id,course:name,title:item.name,facts:facts.joined(separator:", "),
+                    detail:text,priority:absent ? 30 : open ? 20 : 0,date:order,
+                    pending:open,missing:absent,graded:score != nil,feedback:!feedback.isEmpty,day:due.map { SchoolSnapshot.dayKey($0) },impact:effect ?? 0,assignment:item.id))
+            }
+            var facts = ["\(pending) outstanding including \(missing) missing"]
+            var safe = course
+            safe.items.removeAll { $0.published == false || $0.locked_for_user == true }
+            if let label = grade(safe) { facts.append("home grade " + label) }
+            if let estimate = math.percent() {
+                facts.append("Eligible work estimate " + estimate.formatted(.number.precision(.fractionLength(1))) + "%")
+            }
+            if !categories.isEmpty {
+                facts.append(categories.map { "\($0.name) \($0.percent)%" }.joined(separator:", "))
+                facts.append("\(uncategorized) uncategorized graded items")
+            }
+            records.append(Record(courseID:course.id,course:name,title:"Class summary",facts:facts.joined(separator:"; "),priority:10,summary:true))
+        }
+        var events = snapshot.importedDays ?? [:]
+        for (day,event) in snapshot.schoolDates ?? [:] { events[day,default:[]].append(event) }
+        for day in events.keys.sorted() {
+            for event in Set(events[day] ?? []).sorted() {
+                records.append(Record(courseID:0,course:"School calendar",title:event,facts:day,day:day))
+            }
+        }
+    }
+
+    #endif
+
+    func retrieve(_ question:String, previous:String, lesson:Record?, budget:Int = 4800) async throws -> Selection {
+        var library = self
+        if var lesson, records.contains(where:{ $0.courseID == lesson.courseID && $0.summary }) {
+            lesson.attached = true
+            library.records.append(lesson)
+        }
+        return try library.selection(question,previous:previous,budget:budget)
+    }
+
+    func selection(_ question:String, previous:String = "", budget:Int = 4800, now:Date = Date()) throws -> Selection {
+        let query = SparkQuery(question), prior = SparkQuery(previous)
+        let grades = query.matches(["grade","grades","average","score","scores","weighted","weights","provisional"])
+        let comments = query.matches(["comment","comments","feedback","teacher"])
+        let summary = query.matches(["average","grade","grades","weights","weighted","provisional","classes"])
+        let calendar = query.matches(["calendar","holiday","holidays","break","events"])
+        #if DEBUG || PERSONAL_BETA
+        let today = SchoolSnapshot.dayKey(now)
+        let tomorrow = SchoolSnapshot.dayKey(Calendar.current.date(byAdding:.day,value:1,to:now) ?? now)
+        let nextWeek = SchoolSnapshot.dayKey(Calendar.current.date(byAdding:.day,value:7,to:now) ?? now)
+        let dueSoon = query.matches(["upcoming","soon","next","week","due","first","plan"])
+        #endif
+        let namedClasses = Set(records.compactMap { row -> Int? in
+            guard row.summary else { return nil }
+            let words = SparkQuery.words(row.course)
+            return !words.isEmpty && words.isSubset(of:query.tokens) ? row.courseID : nil
+        })
+        let ranked = try records.enumerated().compactMap { index,row -> (Int,Int)? in
+            try Task.checkCancellation()
+            if !namedClasses.isEmpty && !namedClasses.contains(row.courseID) && !row.attached { return nil }
+            var rank = query.rank(course:row.course,title:row.title,body:row.detail + " " + row.facts)
+            rank += min(32,prior.rank(course:row.course,title:row.title,body:"") / 4)
+            rank += row.priority
+            if row.material && query.matches(["test","tests","quiz","exam","exams"]) &&
+                SparkQuery(row.title + " " + row.detail).matches(["test","tests","quiz","exam","exams"]) { rank += 55 }
+            if row.material && query.matches(["study","lesson","lessons","guide","notes","review","quiz","test","tests","announcements","exam"]) { rank += 40 }
+            if query.matches(["drop","dropping","lower","why","hurting"]) && row.impact < 0 { rank += min(60,Int(min(10,-row.impact)*6)) }
+            if comments && row.feedback { rank += 75 }
+            if grades && row.graded { rank += 45 }
+            if query.matches(["uncategorized","provisional","unassigned"]) && row.graded && row.facts.contains("uncategorized") { rank += 35 }
+            if summary && row.summary { rank += 80 }
+            if calendar && row.courseID == 0 { rank += 75 }
+            #if DEBUG || PERSONAL_BETA
+            if let day = row.day, row.pending || row.courseID == 0 {
+                if day == tomorrow && query.matches(["tomorrow"]) { rank += 90 }
+                if day == today && query.matches(["today","tonight"]) { rank += 90 }
+                if day >= today && day < nextWeek && (dueSoon || calendar) { rank += 25 }
+                if day < today && query.matches(["overdue"]) && row.pending { rank += 60 }
+            }
+            #endif
+            if query.matches(["missing","overdue"]) && row.missing { rank += 45 }
+            if row.summary && query.matches(["missing","outstanding"]) { rank += 70 }
+            return (index,rank)
+        }.sorted { a,b in
+            let left = records[a.0], right = records[b.0]
+            if left.attached != right.attached { return left.attached }
+            if a.1 != b.1 { return a.1 > b.1 }
+            if left.pending != right.pending { return left.pending }
+            return left.pending ? left.date < right.date : left.date > right.date
+        }
+        var rows = [String](), used = 2, courses = Set<Int>(), evidence = [Record]()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
+        for (index,_) in ranked {
+            if budget - used < 80 { break }
+            let row = records[index]
+            var data = ["ref":"S"+String(rows.count+1),"class":String(row.course.prefix(90)), "title":String(row.title.prefix(120)), "facts":String(row.facts.prefix(450))]
+            if !row.detail.isEmpty && rows.count < 8 {
+                let parts = row.detail.split(whereSeparator:{ $0.isNewline })
+                func relevance(_ part:Substring) -> Int {
+                    let bonus = (comments && part.hasPrefix("Feedback ")) || (query.matches(["instructions","directions","requirements"]) && part.hasPrefix("Instructions:")) ? 50 : 0
+                    return bonus + query.rank(course:"",title:"",body:String(part))
+                }
+                let best = parts.max { relevance($0) < relevance($1) }
+                if let best {
+                    let limit = rows.count < 2 ? 650 : 170
+                    let match = best.split(whereSeparator:{ $0.isWhitespace }).first { query.matches(SparkQuery.words(String($0))) }
+                    let start = match.flatMap { best.index($0.startIndex,offsetBy:-100,limitedBy:best.startIndex) } ?? best.startIndex
+                    data["excerpt"] = String(best[start...].prefix(limit))
+                }
+            }
+            var text = String(decoding:try encoder.encode(data),as:UTF8.self)
+            let separator = rows.isEmpty ? 0 : 1
+            if used + text.utf8.count + separator > budget, data.removeValue(forKey:"excerpt") != nil {
+                text = String(decoding:try encoder.encode(data),as:UTF8.self)
+            }
+            let cost = text.utf8.count + separator
+            guard used + cost <= budget else { continue }
+            rows.append(text)
+            evidence.append(row)
+            used += cost
+            if row.courseID != 0 { courses.insert(row.courseID) }
+        }
+        return Selection(json:"[" + rows.joined(separator:",") + "]",courses:courses,evidence:evidence)
+    }
+}
+
+#if DEBUG || PERSONAL_BETA
+extension PersonalStore {
+    @MainActor func sparkLogin(for snapshot:SchoolSnapshot, course:Int) throws -> Login {
+        guard let login = try vault.load(),login.account == snapshot.student.id,login.origin == snapshot.origin,
+              snapshot.visibleSnapshot.courses.contains(where:{ $0.id == course && course > 0 }) else { throw SyncIssue.changed }
+        let current = try restore(login)
+        guard current.updated == snapshot.updated,
+              current.visibleSnapshot.courses.contains(where:{ $0.id == course }) else { throw SyncIssue.changed }
+        return login
+    }
+
+    @MainActor func sparkModules(_ snapshot:SchoolSnapshot, course:Int) async throws -> [CourseModule] {
+        let login = try sparkLogin(for:snapshot,course:course)
+        let modules = try await CanvasAPI(login:login,transport:transport).modules(course:course)
+        try Task.checkCancellation()
+        guard try sparkLogin(for:snapshot,course:course).slot == login.slot else { throw SyncIssue.changed }
+        return modules.compactMap { module in
+            guard !module.locked else { return nil }
+            var copy = module
+            copy.items = module.items?.filter { !$0.locked && ["Page","Discussion","Quiz"].contains($0.type) }
+            return copy.items?.isEmpty == false ? copy : nil
+        }
+    }
+
+    @MainActor func sparkLesson(_ snapshot:SchoolSnapshot, course:CanvasCourse, module:CourseModule,
+                                item:CourseModule.Item) async throws -> SparkLibrary.Record {
+        let login = try sparkLogin(for:snapshot,course:course.id)
+        guard !module.locked,module.published != false,module.items?.contains(where:{ $0.id == item.id }) == true else { throw SyncIssue.forbidden }
+        let lesson = try await CanvasAPI(login:login,transport:transport).lesson(item,course:course.id)
+        try Task.checkCancellation()
+        guard try sparkLogin(for:snapshot,course:course.id).slot == login.slot else { throw SyncIssue.changed }
+        guard !lesson.text.isEmpty else { throw SyncIssue.malformed }
+        if let id = lesson.assignmentID {
+            guard course.items.contains(where:{ $0.id == id && $0.locked_for_user != true && $0.published != false }) else { throw SyncIssue.forbidden }
+        }
+        return SparkLibrary.Record(courseID:course.id,course:course.info.name,title:item.title,
+            facts:"Selected \(item.type) from \(module.name)",detail:lesson.text)
+    }
+}
+#endif
+
+#if DEBUG || PERSONAL_BETA
+struct WeeklyReport {
+    let text:String
+    init(_ snapshot:SchoolSnapshot, now:Date = Date(), calendar:Calendar = .current) {
+        let data = snapshot.visibleSnapshot
+        let today = calendar.startOfDay(for:now)
+        let end = calendar.date(byAdding:.day,value:7,to:today) ?? today
+        let start = calendar.date(byAdding:.day,value:-6,to:today) ?? today
+        let date = DateFormatter()
+        date.calendar = calendar
+        date.timeZone = calendar.timeZone
+        date.dateStyle = .medium
+        let timestamp = DateFormatter()
+        timestamp.timeZone = calendar.timeZone
+        timestamp.dateStyle = .medium
+        timestamp.timeStyle = .short
+        var sections = ["Weekly report · " + date.string(from:now),"Canvas updated " + timestamp.string(from:data.updated)]
+        func section(_ name:String,_ lines:[String]) {
+            sections.append("\n\(name) (\(lines.count))")
+            sections.append(contentsOf:lines.isEmpty ? ["None in saved data"] : lines)
+        }
+        var past = [String](), upcoming = [String]()
+        for row in data.work where row.item.published != false && row.item.locked_for_user != true {
+            let line = "\(row.course.name) · \(row.item.name)" + (row.deadline.map { " · " + timestamp.string(from:$0) } ?? "")
+            if row.missing || (row.deadline ?? .distantFuture) < now {
+                past.append((row.missing ? "Missing · " : "Overdue · ") + line)
+            } else if let deadline = row.deadline, deadline < end { upcoming.append(line) }
+        }
+        section("Missing or overdue",past)
+        section("Due today and the next six days",upcoming)
+        var events = [String]()
+        for offset in 0..<7 {
+            guard let day = calendar.date(byAdding:.day,value:offset,to:today) else { continue }
+            let key = SchoolSnapshot.dayKey(day,zone:calendar.timeZone)
+            let names = (data.schoolDates?[key].map { [$0] } ?? []) + (data.importedDays?[key] ?? [])
+            for title in Set(names).sorted() { events.append(date.string(from:day) + " · " + title) }
+        }
+        section("School events over seven days",events)
+        section("Grades over the last seven days",data.grades.compactMap { grade in
+            guard grade.item.locked_for_user != true,let day = grade.graded,day >= start,day <= now else { return nil }
+            let note = grade.item.adjustment == nil ? "" : " · adjusted locally"
+            return "\(date.string(from:day)) · \(grade.course.name) · \(grade.item.name) · \(grade.label)" + note
+        })
+        text = sections.joined(separator:"\n")
+    }
+}
 #endif

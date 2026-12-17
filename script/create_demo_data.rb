@@ -114,8 +114,8 @@ class Anonymizer
     result = {
       "profile" => {
         "id" => 1,
-        "name" => "Emberlynn",
-        "short_name" => "Emberlynn"
+        "name" => "Avery",
+        "short_name" => "Avery"
       },
       "courses" => @course_ids.map do |source_id, demo_id|
         {

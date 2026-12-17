@@ -60,8 +60,8 @@ class WebSearchTest < Minitest::Test
   end
 
   def test_handoff_automatically_removes_known_names_and_credentials_before_search
-    data = { "profile" => { "name" => "Emberlynn Example" }, "course_names" => { "7" => "History - Bush" } }
-    generated = "  EMBERLYNN Example's Bush's definitions: 3/4 and 50% #{TOKEN}  "
+    data = { "profile" => { "name" => "Avery Example" }, "course_names" => { "7" => "History - Bush" } }
+    generated = "  AVERY Example's Bush's definitions: 3/4 and 50% #{TOKEN}  "
     query = "definitions: 3/4 and 50%"
     calls = []
     with_replaced_method(self, :ai_ask, ->(*) { JSON.generate("query" => generated) }) do
@@ -74,9 +74,9 @@ class WebSearchTest < Minitest::Test
   end
 
   def test_uncertain_or_empty_material_never_reaches_search
-    data = { "profile" => { "name" => "Emberlynn Example" } }
+    data = { "profile" => { "name" => "Avery Example" } }
     with_replaced_method(self, :exa_search_response, ->(*) { flunk "Private or uncertain query was sent" }) do
-      [nil, [], {}, 42, "", "ab", "Emberlynn Example", TOKEN, "x" * (WEB_SEARCH_MAX_QUERY_CHARS + 1)].each do |query|
+      [nil, [], {}, 42, "", "ab", "Avery Example", TOKEN, "x" * (WEB_SEARCH_MAX_QUERY_CHARS + 1)].each do |query|
         with_replaced_method(self, :ai_ask, ->(*) { JSON.generate("query" => query) }) do
           assert_raises(WebSearchUnavailable) { ai_prepare_web_search(data, []) }
         end
@@ -91,10 +91,10 @@ class WebSearchTest < Minitest::Test
 
   def test_only_known_student_and_teacher_names_trigger_the_privacy_check
     data = {
-      "profile" => { "name" => "Emberlynn Example", "short_name" => "Emmy", "sortable_name" => "Example, Emberlynn" },
+      "profile" => { "name" => "Avery Example", "short_name" => "Aves", "sortable_name" => "Example, Avery" },
       "course_names" => { "7" => "History - Bush", "8" => "Science – Li", "9" => "Math - O'Neil", "10" => "Art - García" }
     }
-    %w[Emberlynn EXAMPLE emmy Bush Li O'Neil García].each do |name|
+    %w[Avery EXAMPLE aves Bush Li O'Neil García].each do |name|
       query = "Practice for #{name}'s class"
       assert_raises(WebSearchUnavailable, name) { ai_validate_public_query(query, data) }
       cleaned = ai_sanitize_public_query(query, data)
