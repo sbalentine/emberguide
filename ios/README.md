@@ -5,7 +5,7 @@ See the [private backup and family sync guide](CLOUDKIT.md) and the [Build 9 dev
 ## Archive for your own iPhone
 
 1. Open EmberGuide.xcodeproj. Select the EmberGuide target, Signing & Capabilities, All. Keep automatic signing enabled. Create the ignored file `ios/Signing.local.xcconfig` with one assignment per line for `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER`.
-2. Confirm that the configured bundle identifier is the identifier you want. If you already have an App Store Connect record, match its bundle ID. The current version is 0.1.0 (16). Increment the build for repeat uploads.
+2. Confirm that the configured bundle identifier is the identifier you want. If you already have an App Store Connect record, match its bundle ID. The current version is 0.1.0 (17). Increment the build for repeat uploads.
 3. Select the shared **EmberGuide-Internal** scheme and Any iOS Device. This scheme archives an optimized InternalBeta configuration with personal Canvas access and on-device Spark.
 4. Choose Product → Archive. In Organizer select Distribute App → TestFlight Internal Only. Use a matching App Store Connect record and complete any signing, compliance or account prompts. Keep this build for your own account.
 5. After processing, add the build to an internal group containing only you. Install from TestFlight on the iPhone.

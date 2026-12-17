@@ -2331,21 +2331,24 @@ private struct PersonalDashboard: View {
             }
         }
     }
-    @State private var achievementsOpen = false
     @State private var targetError = false
-    private var achievementSheet:some View {
-        NavigationStack {
-            if let data = savedSnapshot {
-                Achievements(data:data,threshold:Binding(get:{ savedSnapshot?.scoreTarget ?? 80 },set:{ target in
+    @ViewBuilder private var achievementScreen: some View {
+        if let data = savedSnapshot {
+            Achievements(data: data, threshold: Binding(
+                get: { savedSnapshot?.scoreTarget ?? 80 },
+                set: { target in
                     guard let current = savedSnapshot else { return }
-                    do { savedSnapshot = try store.setScoreTarget(target,in:current) }
+                    do { savedSnapshot = try store.setScoreTarget(target, in: current) }
                     catch { targetError = true }
-                }),save:{ term in
-                    savedSnapshot = try store.saveTerm(term,in:data)
-                })
-                .toolbar { Button("Done") { achievementsOpen = false } }
-                .alert("Couldn’t save score target",isPresented:$targetError) { Button("OK",role:.cancel) {} }
+                }
+            ), save: { term in
+                savedSnapshot = try store.saveTerm(term, in: data)
+            })
+            .alert("Couldn’t save score target", isPresented: $targetError) {
+                Button("OK", role: .cancel) {}
             }
+        } else {
+            ContentUnavailableView("Student unavailable", systemImage: "trophy")
         }
     }
     private enum ReportKind:String,Identifiable {
@@ -2400,7 +2403,6 @@ private struct PersonalDashboard: View {
         savedSnapshot = recent
         spark = false
         editingClasses = false
-        achievementsOpen = false
         if recent.gradeUpdates?.contains(where:{$0.id == target}) == true {
             inboxOpen = false
             highlight = target
@@ -2553,7 +2555,7 @@ private struct PersonalDashboard: View {
             }
             .navigationTitle(settings || snapshot == nil ? "Canvas settings" : "EmberGuide")
             .toolbar {
-                ToolbarItemGroup(placement:.primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
                     if let snapshot {
                         if !settings {
                             NavigationLink {
@@ -2565,11 +2567,33 @@ private struct PersonalDashboard: View {
                             } label: {
                                 Image(systemName:"calendar").accessibilityLabel("Assignment calendar")
                             }
+                            Button("Spark", systemImage:"sparkles") { spark = true }
+                                .labelStyle(.iconOnly).disabled(snapshot.courses.isEmpty)
+                            NavigationLink {
+                                achievementScreen
+                            } label: {
+                                Image(systemName: "trophy.fill").accessibilityLabel("Achievements")
+                            }
+                        } else {
+                            Button("Done", systemImage: "checkmark") {
+                                token = ""; candidate = nil; settings = false
+                            }.labelStyle(.iconOnly).disabled(job != nil)
                         }
-                        if !settings { Button("Spark", systemImage:"sparkles") { spark = true }.labelStyle(.iconOnly).disabled(snapshot.courses.isEmpty) }
-                        Button(settings ? "Done" : "Settings", systemImage: settings ? "checkmark" : "gearshape") {
-                            token = ""; candidate = nil; settings.toggle()
-                        }.labelStyle(.iconOnly).disabled(job != nil)
+                    }
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    if snapshot != nil && !settings {
+                        Spacer()
+                        Button {
+                            token = ""
+                            candidate = nil
+                            settings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .labelStyle(.iconOnly)
+                        .accessibilityLabel("Settings")
+                        .disabled(job != nil)
                     }
                 }
             }
@@ -2579,7 +2603,6 @@ private struct PersonalDashboard: View {
                 await job?.value
             }
             .sheet(item:$localDraft,onDismiss:{ editingSnapshot = nil },content:localEditor)
-            .sheet(isPresented:$achievementsOpen) { achievementSheet }
             .sheet(isPresented:$pointsOpen,onDismiss:{ recovery = [] }) {
                 NavigationStack {
                     if let data = savedSnapshot {
@@ -2859,7 +2882,6 @@ private struct PersonalDashboard: View {
             Button("Overview",systemImage:"house") { jump(.overview) }
             Button("Current grades",systemImage:"chart.bar") { jump(.grades) }
             Button("Recent grades",systemImage:"clock") { jump(.recent) }
-            Button("Achievements",systemImage:"trophy") { achievementsOpen = true }
             Button("Grade reviews",systemImage:"checkmark.circle") { jump(.reviews) }
             Section("Assignments") {
                 ForEach(days.filter { groups[$0] != nil || selectedDay == $0 },id:\.self) { day in
@@ -2961,7 +2983,6 @@ private struct PersonalDashboard: View {
             }
         }.listRowBackground(Color.panel).id(Destination.recent)
         gradeReviews(data,all:grades.filter(\.needsReview))
-        Button("Achievements",systemImage:"trophy.fill") { achievementsOpen = true }
         ForEach(days,id:\.self) { group in
             if selectedDay != group, let rows = groups[group] {
                 workSection(group,rows)

@@ -132,10 +132,15 @@ extension DisclosureTests {
         let app = XCUIApplication()
         func open() {
             app.launch()
-            let menu = app.buttons["Jump to section"]
-            XCTAssertTrue(menu.waitForExistence(timeout:12))
-            menu.tap()
-            app.buttons["Achievements"].tap()
+            let trophy = app.navigationBars.buttons["Achievements"]
+            XCTAssertTrue(trophy.waitForExistence(timeout:12))
+            XCTAssertFalse(app.collectionViews.buttons["Achievements"].exists)
+            let gear = app.buttons["Settings"]
+            XCTAssertTrue(gear.isHittable)
+            XCTAssertGreaterThan(gear.frame.midX,app.frame.midX)
+            XCTAssertGreaterThan(gear.frame.midY,app.frame.midY)
+            trophy.tap()
+            XCTAssertTrue(app.navigationBars["Achievements"].waitForExistence(timeout:6))
         }
         open()
         let control = app.steppers["Strong score target"]
