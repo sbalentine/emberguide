@@ -395,6 +395,28 @@ extension CanvasTests {
 }
 
 extension CanvasTests {
+    @MainActor func testDetailedAlertsLinkEachCommentToItsFullText() async throws {
+        let rows = #"[{"id":1,"name":"Quiz","points_possible":10,"submission":{"score":9,"grade":"A-"}},{"id":2,"name":"Project","submission":{"grade":"Pass"}}]"#
+        stub.responses = [profile,courses,(200,rows,nil)]
+        var data = try await store.sync(api.login,replacing:true)
+        data.classNames = [8:"Algebra"]
+        data.alerts = AlertOptions(grades:true,comments:true)
+        data.seenGrades = [8:[]]
+        data.feedback = [8:[]]
+        let long = String(repeating:"👏🏾",count:120)
+        let messages = [
+            FeedbackMessage(commentID:1,courseID:8,assignmentID:1,body:" Great\n  job! ",date:""),
+            FeedbackMessage(commentID:2,courseID:8,assignmentID:2,body:long+" More",date:"")
+        ]
+        var next = data
+        let alerts = next.detectChanges(from:data,fetched:[8:messages])
+        XCTAssertEqual(alerts.map(\.title),["Algebra · 9/10 · A-","Algebra · Pass","Algebra · Quiz","Algebra · Project"])
+        XCTAssertEqual(alerts.map(\.body),["Quiz","Project","Great job!",long+"…"])
+        XCTAssertEqual(alerts.suffix(2).map(\.target),messages.map(\.id))
+        var repeatSync = next
+        XCTAssertTrue(repeatSync.detectChanges(from:next,fetched:[8:messages]).isEmpty)
+    }
+
     @MainActor func testAlertLifecycle() async throws {
         let login = api.login
         let blank = (200,"[]",nil as String?)
@@ -406,13 +428,14 @@ extension CanvasTests {
         _ = try store.configure(AlertOptions(grades:true,comments:true),background:true,in:initial)
         let active = try XCTUnwrap(vault.load())
         XCTAssertEqual(active.background,true)
-        var received = [AlertChanges]()
+        var received = [[CanvasAlert]]()
         for _ in 0..<4 {
             _ = try await store.sync(active,replacing:false) { received.append($0) }
         }
-        XCTAssertEqual(received.map(\.grades),[1,0])
-        XCTAssertEqual(received.map(\.comments),[0,1])
-        XCTAssertEqual(received.compactMap(\.target).count,2)
+        XCTAssertEqual(received.map(\.count),[1,1])
+        XCTAssertEqual(received.first?.first?.title,"Math · 0")
+        XCTAssertEqual(received.first?.first?.body,"Quiz")
+        XCTAssertEqual(received.last?.first?.body,"Comment without text. Tap to view feedback.")
         let last = try store.restore(active)
         XCTAssertEqual(last.unavailableFeedback,true)
         XCTAssertEqual(last.feedback?[8],Set([1,3]))
@@ -427,11 +450,12 @@ extension CanvasTests {
         var data = try await store.sync(login,replacing:true)
         data.alerts = AlertOptions(grades:true,comments:true)
         var next = data
-        XCTAssertEqual(next.detectChanges(from:data,fetched:[8:[1]]),AlertChanges())
+        let message = FeedbackMessage(commentID:1,courseID:8,assignmentID:1,body:"Hello",date:"")
+        XCTAssertTrue(next.detectChanges(from:data,fetched:[8:[message]]).isEmpty)
         data.hiddenIDs = [8]
         data.seenGrades = [8:[]]
         data.feedback = [8:[]]
-        XCTAssertEqual(next.detectChanges(from:data,fetched:[8:[1]]),AlertChanges())
+        XCTAssertTrue(next.detectChanges(from:data,fetched:[8:[message]]).isEmpty)
     }
 }
 
@@ -502,14 +526,14 @@ extension CanvasTests {
         stub.responses = [profile,courses,rows(1),profile,courses,rows(1),(200,"[]",nil),profile,courses,rows(2),messages,profile,courses,rows(2),messages,profile,courses,rows(1),messages]
         let initial = try await store.sync(login,replacing:true)
         _ = try store.configure(AlertOptions(grades:true,comments:true),background:false,in:initial)
-        var changes = [AlertChanges]()
+        var changes = [[CanvasAlert]]()
         func sync() async throws -> SchoolSnapshot {
             try await store.sync(XCTUnwrap(vault.load()),replacing:false) { changes.append($0) }
         }
         _ = try await sync()
         let data = try await sync()
         XCTAssertEqual(data.messages?.map(\.body),["Nice work"])
-        let id = try XCTUnwrap(changes.first?.target)
+        let id = try XCTUnwrap(changes.first?.last?.target)
         XCTAssertEqual(data.messages?.first?.id,id)
         XCTAssertEqual(data.messages?.first?.unread,true)
         let slot = login.slot
@@ -528,7 +552,12 @@ extension CanvasTests {
         let newest = try XCTUnwrap(back.gradeUpdates?.first)
         XCTAssertEqual(newest.summary,"2 → 1")
         XCTAssertEqual(back.gradeUpdates?.count,2)
-        XCTAssertEqual(changes,[AlertChanges(grades:1,comments:1,target:id),AlertChanges(grades:1,target:newest.id)])
+        let first = try XCTUnwrap(data.gradeUpdates?.first)
+        XCTAssertEqual(changes,[
+            [CanvasAlert(target:first.id,title:"Math · 2",body:"Quiz"),
+             CanvasAlert(target:id,title:"Math · Quiz",body:"Nice work")],
+            [CanvasAlert(target:newest.id,title:"Math · 1",body:"Quiz")]
+        ])
         let hidden = try store.saveVisibility([8],in:back)
         XCTAssertEqual(hidden.messages?.count,0)
         XCTAssertEqual(hidden.gradeUpdates?.count,0)

@@ -15,8 +15,11 @@ private final class NotificationPresenter: NSObject, UNUserNotificationCenterDel
     func userNotificationCenter(_ center:UNUserNotificationCenter, didReceive response:UNNotificationResponse,
         withCompletionHandler completionHandler:@escaping () -> Void) {
         let identifier = response.notification.request.identifier
-        if [Self.dailyID,Self.weeklyID].contains(identifier),
-           response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
+            completionHandler()
+            return
+        }
+        if [Self.dailyID,Self.weeklyID].contains(identifier) {
             DispatchQueue.main.async { self.weekly = identifier == Self.weeklyID; self.openDaily = true }
         } else if let raw = response.notification.request.content.userInfo["update"] as? String,
            let id = UUID(uuidString:raw) {
@@ -1384,16 +1387,16 @@ private struct AssignmentCalendar<Row: View>: View {
         guard let last = try? store.restore(login), Date().timeIntervalSince(last.updated) >= 290 else { return }
         _ = try? await store.sync(login,replacing:false,notify:post)
     }
-    static func post(_ updates:AlertChanges) {
-        let content = UNMutableNotificationContent()
-        content.title = "EmberGuide"
-        var lines = [String]()
-        if updates.grades > 0 { lines.append(updates.grades == 1 ? "A grade was posted or updated." : "Grades were posted or updated.") }
-        if updates.comments > 0 { lines.append(updates.comments == 1 ? "A new assignment comment was posted." : "New assignment comments were posted.") }
-        if let target = updates.target { content.userInfo = ["update":target.uuidString] }
-        content.body = lines.joined(separator:" ")
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil)) { _ in }
+    static func post(_ updates:[CanvasAlert]) {
+        let center = UNUserNotificationCenter.current()
+        for update in updates {
+            let content = UNMutableNotificationContent()
+            content.title = update.title
+            content.body = update.body
+            content.userInfo = ["update":update.target.uuidString]
+            content.sound = .default
+            center.add(UNNotificationRequest(identifier:update.target.uuidString,content:content,trigger:nil)) { _ in }
+        }
     }
     static func reset() {
         try? schedule(false)
@@ -2595,6 +2598,10 @@ private struct PersonalDashboard: View {
         savedSnapshot = recent
         spark = false
         editingClasses = false
+        reportOpen = nil
+        pointsOpen = false
+        localClassesOpen = false
+        localDraft = nil
         if recent.gradeUpdates?.contains(where:{$0.id == target}) == true {
             inboxOpen = false
             highlight = target
@@ -3027,6 +3034,7 @@ private struct PersonalDashboard: View {
         Section {
             Toggle("New and updated grades",isOn:toggleAlert(\.grades))
             Toggle("Assignment comment alerts",isOn:toggleAlert(\.comments))
+            Text("Alerts include class and assignment names, grades or comment previews. To hide them on the Lock Screen, set Show Previews to When Unlocked in iOS notification settings.").font(.footnote)
             Toggle("Sync feedback",isOn:Binding(get:{ savedSnapshot?.alerts?.fetchComments == true },set:setInbox))
                 .disabled(savedSnapshot?.alerts?.comments == true)
             if savedSnapshot?.alerts?.fetchComments == true {
@@ -3075,7 +3083,7 @@ private struct PersonalDashboard: View {
             }
         } header: { Text("Canvas alerts") }
         footer: {
-            Text("Checks every five minutes while the app is active with alerts, feedback sync, automatic categorization or background refresh enabled. Background checks are scheduled by iOS and may be delayed. Enabling background refresh allows access to the saved login and school data while locked after the first unlock following a restart. Alerts omit names, scores and comment text.")
+            Text("Checks every five minutes while the app is active with alerts, feedback sync, automatic categorization or background refresh enabled. Background checks are scheduled by iOS and may be delayed. Enabling background refresh allows access to the saved login and school data while locked after the first unlock following a restart.")
         }.disabled(job != nil)
     }
 

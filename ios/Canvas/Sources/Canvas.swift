@@ -435,11 +435,30 @@ struct AlertOptions: Codable, Equatable {
     var fetchComments:Bool { comments || inbox == true }
     var enabled: Bool { grades || comments }
 }
-struct AlertChanges: Equatable {
-    var grades = 0
-    var comments = 0
-    var target: UUID? = nil
+struct CanvasAlert: Equatable {
+    let target: UUID
+    let title: String
+    let body: String
+
+    static func snippet(_ body: String) -> String {
+        let text = body.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard !text.isEmpty else { return "Comment without text. Tap to view feedback." }
+        let preview = text.prefix(120)
+        return String(preview) + (preview.endIndex == text.endIndex ? "" : "…")
+    }
 }
+
+extension WorkItem {
+    var postedGrade: String? {
+        let grade = submission?.grade?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let score = submission?.score else { return grade.isEmpty ? nil : grade }
+        var result = score.formatted()
+        if let points = points_possible, points > 0 { result += "/" + points.formatted() }
+        if !grade.isEmpty && Double(grade) != score { result += " · " + grade }
+        return result
+    }
+}
+
 struct GradeUpdate:Codable,Identifiable {
     var id = UUID()
     let course:Int
@@ -807,10 +826,10 @@ struct SchoolSnapshot: Codable {
     var gradeIDs: [Int:Set<Int>] {
         gradeValues.mapValues { Set($0.keys) }
     }
-    mutating func detectChanges(from previous:SchoolSnapshot, fetched:[Int:Set<Int>]) -> AlertChanges {
+    mutating func detectChanges(from previous:SchoolSnapshot, fetched:[Int:[FeedbackMessage]]) -> [CanvasAlert] {
         let options = previous.alerts ?? AlertOptions()
         alerts = options
-        var changes = AlertChanges()
+        var changes = [CanvasAlert]()
         var knownGrades = previous.seenGrades ?? [:]
         var knownComments = previous.feedback ?? [:]
         let hidden = Set(previous.hiddenIDs ?? [])
@@ -820,27 +839,34 @@ struct SchoolSnapshot: Codable {
         let scores = values.mapValues { Set($0.keys) }
         for course in courses {
             let id = course.id
+            let name = previous.classNames?[id] ?? course.info.name
             if options.grades, let current = scores[id] {
                 if !hidden.contains(id), let old = knownGrades[id] {
                     for item in current.sorted() {
                         guard let next = values[id]?[item] else { continue }
                         let prior = history[id]?[item]
                         guard !old.contains(item) || (prior != nil && prior != next) else { continue }
-                        updates.append(GradeUpdate(course:id,assignment:item,before:prior,after:next,detected:updated))
+                        let update = GradeUpdate(course:id,assignment:item,before:prior,after:next,detected:updated)
+                        updates.append(update)
+                        if let work = course.items.first(where: { $0.id == item }), let grade = work.postedGrade {
+                            changes.append(CanvasAlert(target:update.id, title:name + " · " + grade, body:work.name))
+                        }
                     }
                 }
                 knownGrades[id,default:[]].formUnion(current)
                 history[id,default:[:]].merge(values[id] ?? [:]) { _,new in new }
             }
             if options.fetchComments, let current = fetched[id] {
-                if !hidden.contains(id), let old = knownComments[id] {
-                    if options.comments { changes.comments += current.subtracting(old).count }
+                if options.comments, !hidden.contains(id), let old = knownComments[id] {
+                    for message in current where !old.contains(message.commentID) {
+                        guard let work = course.items.first(where: { $0.id == message.assignmentID }) else { continue }
+                        changes.append(CanvasAlert(target:message.id, title:name + " · " + work.name,
+                                                   body:CanvasAlert.snippet(message.body)))
+                    }
                 }
-                knownComments[id,default:[]].formUnion(current)
+                knownComments[id,default:[]].formUnion(current.map(\.commentID))
             }
         }
-        changes.grades = updates.count
-        changes.target = updates.first?.id
         let available = Set(courses.filter { !hidden.contains($0.id) }.flatMap { course in
             course.items.filter { $0.locked_for_user != true }.map { "\(course.id):\($0.id)" }
         })
@@ -1661,7 +1687,7 @@ struct PersonalStore {
         }
         return latest
     }
-    @MainActor func sync(_ credentials: Login, replacing:Bool, renew:Bool = false, notify:((AlertChanges)->Void)? = nil) async throws -> SchoolSnapshot {
+    @MainActor func sync(_ credentials: Login, replacing:Bool, renew:Bool = false, notify:(([CanvasAlert])->Void)? = nil) async throws -> SchoolSnapshot {
         let started = Date()
         var login = credentials
         var source = login
@@ -1679,7 +1705,7 @@ struct PersonalStore {
         if preserving, let link = source.calendarURL {
             refreshed = try? await calendarFeed(link)
         }
-        var changes = AlertChanges()
+        var changes = [CanvasAlert]()
         var comments = [Int:[FeedbackMessage]]()
         if preserving, let cached = try? restore(source), cached.alerts?.fetchComments == true {
             var visible = value
@@ -1696,22 +1722,25 @@ struct PersonalStore {
             guard previous.updated <= started || previous.updated > Date() else { throw SyncIssue.changed }
             let hidden = Set(previous.hiddenIDs ?? [])
             comments = comments.filter { !hidden.contains($0.key) }
-            changes = value.detectChanges(from:previous,fetched:comments.mapValues { Set($0.map(\.commentID)) })
             if previous.alerts?.fetchComments == true {
                 var old = [String:FeedbackMessage]()
                 for m in previous.messages ?? [] { old["\(m.courseID):\(m.assignmentID):\(m.commentID)"] = m }
-                var linkedComment = false
-                value.messages = comments.values.flatMap { $0 }.sorted { $0.date > $1.date }.map { message in
-                    var m = message
-                    if let prior = old["\(m.courseID):\(m.assignmentID):\(m.commentID)"] {
-                        m.id = prior.id
-                        m.unread = prior.unread
-                    } else if let baseline = previous.feedback?[m.courseID], !baseline.contains(m.commentID) {
-                        if previous.alerts?.comments == true && !linkedComment { changes.target = m.id; linkedComment = true }
-                    } else { m.unread = false }
-                    return m
+                // Resolve stable IDs before building the notification deep links.
+                comments = comments.mapValues { rows in
+                    rows.map { message in
+                        var m = message
+                        if let prior = old["\(m.courseID):\(m.assignmentID):\(m.commentID)"] {
+                            m.id = prior.id
+                            m.unread = prior.unread
+                        } else {
+                            m.unread = previous.feedback?[m.courseID]?.contains(m.commentID) == false
+                        }
+                        return m
+                    }
                 }
+                value.messages = comments.values.flatMap { $0 }.sorted { $0.date > $1.date }
             }
+            changes = value.detectChanges(from:previous,fetched:comments)
             value.feedbackLedger = previous.feedbackLedger
             value.applyFeedbackMarks()
             value.hiddenIDs = previous.hiddenIDs
@@ -1780,7 +1809,7 @@ struct PersonalStore {
         // The protected points file can be unavailable during a locked background refresh.
         // Keep the prior point intact and retry at the next successful sync.
         try? refreshAutomatic(login)
-        if changes != AlertChanges() { notify?(changes) }
+        if !changes.isEmpty { notify?(changes) }
         return value
     }
     @MainActor func clear() throws {
