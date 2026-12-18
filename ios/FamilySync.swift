@@ -315,18 +315,23 @@
       }
     }
     func invite() async {
-      guard owner, engine != nil else { return }
+      guard owner, let engine, let zone, !busy else { return }
+      busy = true
+      defer { busy = false }
+      let db = database
       do {
-        let id = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zone)
-        do { share = try await database.record(for: id) as? CKShare } catch let error as CKError
-          where error.code == .unknownItem
-        {
-          let new = CKShare(recordZoneID: zone)
-          new.publicPermission = .none
-          new[CKShare.SystemFieldKey.title] = "EmberGuide Family"
-          share = try await database.save(new) as? CKShare
-        }
-      } catch { status = "Unable to open family invitations" }
+        let workspace = try await db.recordZone(for: zone)
+        guard engine === self.engine else { return }
+        let invitationShare = try await FamilyShare.open(
+          zoneID: zone, existing: workspace.share?.recordID,
+          fetch: { try await db.record(for: $0) },
+          save: { try await db.save($0) })
+        guard engine === self.engine else { return }
+        share = invitationShare
+      } catch {
+        guard engine === self.engine else { return }
+        status = CloudIssue.message(error) ?? "Couldn’t load the family share. Sync and try again."
+      }
     }
   }
   extension Notification.Name { static let familyChanged = Notification.Name("familyChanged") }

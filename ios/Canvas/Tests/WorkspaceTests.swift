@@ -4,6 +4,41 @@ import XCTest
 @testable import CanvasKit
 
 final class WorkspaceTests: XCTestCase {
+  func testFirstInvitationCreatesPrivateZoneShare() async throws {
+    let zone = CKRecordZone(zoneName: "Family-test").zoneID
+    let share = try await FamilyShare.open(
+      zoneID: zone, existing: nil,
+      fetch: { _ in XCTFail("No share to fetch"); throw CKError(.unknownItem) },
+      save: { $0 })
+    XCTAssertEqual(share.recordID.recordName, CKRecordNameZoneWideShare)
+    XCTAssertEqual(share.publicPermission, .none)
+    XCTAssertEqual(share[CKShare.SystemFieldKey.title] as? String, "EmberGuide Family")
+  }
+
+  func testReopenFamilyShare() async throws {
+    let zone = CKRecordZone(zoneName: "Family-test").zoneID
+    let existing = CKShare(recordZoneID: zone)
+    let share = try await FamilyShare.open(
+      zoneID: zone, existing: existing.recordID,
+      fetch: { id in XCTAssertEqual(id, existing.recordID); return existing },
+      save: { _ in XCTFail("Already shared"); throw CKError(.invalidArguments) })
+    XCTAssertTrue(share === existing)
+  }
+
+  func testConcurrentFamilyShareCreation() async throws {
+    let zone = CKRecordZone(zoneName: "Family-test").zoneID
+    let existing = CKShare(recordZoneID: zone)
+    let share = try await FamilyShare.open(
+      zoneID: zone, existing: nil,
+      fetch: { id in XCTAssertEqual(id, existing.recordID); return existing },
+      save: { share in
+        throw CKError(.partialFailure, userInfo: [
+          CKPartialErrorsByItemIDKey: [share.recordID: CKError(.serverRecordChanged)]
+        ])
+      })
+    XCTAssertTrue(share === existing)
+  }
+
   func school() -> SchoolSnapshot {
     SchoolSnapshot(
       origin: "https://private.invalid", student: Student(id: 7, name: "Private Student"),

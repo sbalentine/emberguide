@@ -11,11 +11,42 @@
     }
   }
 
+  enum FamilyShare {
+    static func open(
+      zoneID: CKRecordZone.ID, existing: CKRecord.ID?,
+      fetch: (CKRecord.ID) async throws -> CKRecord,
+      save: (CKShare) async throws -> CKRecord
+    ) async throws -> CKShare {
+      let record: CKRecord
+      if let existing {
+        record = try await fetch(existing)
+      } else {
+        let new = CKShare(recordZoneID: zoneID)
+        new.publicPermission = .none
+        new[CKShare.SystemFieldKey.title] = "EmberGuide Family"
+        do {
+          record = try await save(new)
+        } catch let error as CKError where CloudIssue.code(error) == .serverRecordChanged {
+          // Another owner device created the zone share after we checked.
+          record = try await fetch(new.recordID)
+        }
+      }
+      guard let share = record as? CKShare, share.recordID.zoneID == zoneID else {
+        throw SyncIssue.changed
+      }
+      return share
+    }
+  }
+
   enum CloudIssue {
+    static func code(_ error: CKError) -> CKError.Code {
+      error.partialErrorsByItemID?.values.compactMap { ($0 as? CKError)?.code }
+        .first(where: { $0 != .batchRequestFailed }) ?? error.code
+    }
+
     static func message(_ error: Error) -> String? {
       guard let ck = error as? CKError else { return nil }
-      let code = ck.partialErrorsByItemID?.values.compactMap { ($0 as? CKError)?.code }
-        .first(where: { $0 != .batchRequestFailed }) ?? ck.code
+      let code = code(ck)
       switch code {
       case .notAuthenticated: return "Check your iCloud sign-in and allow EmberGuide to use iCloud."
       case .quotaExceeded: return "Your iCloud storage is full."
