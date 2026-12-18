@@ -501,6 +501,37 @@ extension DisclosureTests {
 }
 
 extension DisclosureTests {
+    func testGradeBadges() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launchArguments = ["gradeBadges","fixtureCategories"]
+        app.launch()
+        let science = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(science.waitForExistence(timeout:12))
+        science.tap()
+        app.buttons["Grade weights"].tap()
+        app.navigationBars.buttons["Save"].tap()
+        app.buttons["Categorize class with Spark"].tap()
+        app.buttons["Fill unassigned"].tap()
+        XCTAssertTrue(app.staticTexts["Categorized 2 of 2."].waitForExistence(timeout:5))
+        app.swipeUp()
+        let lab = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Lab report'")).firstMatch
+        guard lab.waitForExistence(timeout:4) else { XCTFail(app.debugDescription); return }
+        XCTAssertTrue(lab.label.contains("Tests, weight 60%"),lab.label)
+        XCTAssertTrue(lab.label.contains("100% · A+"),lab.label)
+        app.navigationBars.buttons["BackButton"].tap()
+        app.buttons["Jump to section"].tap()
+        app.buttons["Recent grades"].tap()
+        app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Recent grades'")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["100% · A+"].waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["80% · B-"].exists)
+        XCTAssertEqual(app.staticTexts.matching(identifier:"Tests, weight 60%").count,2)
+        let image = XCTAttachment(screenshot:app.screenshot())
+        image.name = "Grade history"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
     func testSparkCategories() {
         let app = XCUIApplication()
         app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString

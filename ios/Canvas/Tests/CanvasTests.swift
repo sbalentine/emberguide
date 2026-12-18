@@ -455,6 +455,14 @@ extension CanvasTests {
             XCTAssertEqual(data.courses[0].displayGrade(for:7)?.score,action == .ignored ? 80 : 85)
             XCTAssertEqual(data.work.count,action == .ignored ? 0 : 1)
             XCTAssertEqual(data.grades.count,action == .ignored ? 1 : 2)
+            XCTAssertEqual(data.ignoredGrades.map(\.score),action == .ignored ? [0] : [])
+            XCTAssertEqual(data.courses[0].newestAssignments.map(\.id),action == .ignored ? [2,1] : [1,2])
+            if action == .ignored {
+                try apply(nil)
+                XCTAssertEqual(data.courses[0].newestAssignments.map(\.id),[1,2])
+                XCTAssertTrue(data.ignoredGrades.isEmpty)
+                try apply(.ignored)
+            }
             XCTAssertEqual(try store.restore(login).courses[0].items[0].adjustment,action)
             data = try await fetch(0,10,"2026-10-01T12:00:00Z","Renamed")
             XCTAssertEqual(data.courses[0].items[0].adjustment,action)

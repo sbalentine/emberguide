@@ -406,6 +406,8 @@ struct CanvasCourse: Codable, Identifiable {
         return items.map { item in
             (item: item, date: date(item.submission?.graded_at) ?? date(item.due_at) ?? .distantPast)
         }.sorted { lhs, rhs in
+            let ignored = lhs.item.adjustment == .ignored
+            if ignored != (rhs.item.adjustment == .ignored) { return !ignored }
             if lhs.date != rhs.date { return lhs.date > rhs.date }
             return lhs.item.name > rhs.item.name
         }.map(\.item)
@@ -908,9 +910,20 @@ struct SchoolSnapshot: Codable {
         return result
     }
     var lowGrades: [CourseGrade] { grades.filter(\.needsReview) }
-    var grades: [CourseGrade] {
+    var grades: [CourseGrade] { sortedGrades(ignored:false) }
+
+    // Only history shows the original Canvas score of excluded rows.
+    var ignoredGrades: [CourseGrade] { sortedGrades(ignored:true) }
+
+    private func sortedGrades(ignored:Bool) -> [CourseGrade] {
         courses.flatMap { course in
-            course.items.compactMap { CourseGrade(course.info,$0) }
+            course.items.compactMap { item -> CourseGrade? in
+                guard (item.adjustment == .ignored) == ignored else { return nil }
+                if !ignored { return CourseGrade(course.info,item) }
+                var original = item
+                original.adjustment = nil
+                return CourseGrade(course.info,original)
+            }
         }.sorted { a,b in
             if a.graded != b.graded { return (a.graded ?? .distantPast) > (b.graded ?? .distantPast) }
             return (a.course.name,a.item.name,a.id) < (b.course.name,b.item.name,b.id)

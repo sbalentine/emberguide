@@ -515,12 +515,77 @@ private struct Checklist: View {
 private extension Color {
     static func gradeAccent(_ band: String?) -> Color {
         switch band {
-        case "A+", "A", "A-": return Color(red:0.31,green:0.84,blue:0.63)
-        case "B+", "B", "B-": return Color(red:0.35,green:0.65,blue:1)
-        case "C+", "C", "C-": return Color(red:1,green:0.79,blue:0.42)
-        case "D+", "D", "D-": return Color(red:1,green:0.54,blue:0.36)
-        case "F", "F+", "F-": return Color(red:1,green:0.44,blue:0.52)
+        case "A+", "A", "A-": return Color(red:79/255,green:214/255,blue:160/255)
+        case "B+", "B", "B-": return Color(red:88/255,green:166/255,blue:1)
+        case "C+", "C", "C-": return Color(red:1,green:201/255,blue:107/255)
+        case "D+", "D", "D-": return Color(red:1,green:138/255,blue:91/255)
+        case "F": return Color(red:1,green:112/255,blue:133/255)
         default: return .muted
+        }
+    }
+}
+
+private struct PerfectScoreBackground: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+    @State private var swept = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius:4)
+        LinearGradient(colors:[Color(red:1,green:248/255,blue:219/255),Color(red:1,green:225/255,blue:138/255)],
+                       startPoint:.topLeading,endPoint:.bottomTrailing)
+            .overlay {
+                if !reduceMotion && phase == .active {
+                    GeometryReader { proxy in
+                        LinearGradient(colors:[.clear,.white.opacity(0.92),.clear],
+                                       startPoint:.leading,endPoint:.trailing)
+                            .frame(width:proxy.size.width * 0.56,height:proxy.size.height * 2)
+                            .rotationEffect(.degrees(20))
+                            .position(x:proxy.size.width * (swept ? 1.9 : -0.9),y:proxy.size.height/2)
+                    }
+                    .task {
+                        while !Task.isCancelled {
+                            swept = false
+                            do { try await Task.sleep(for:.milliseconds(350)) } catch { return }
+                            withAnimation(.easeOut(duration:1.4)) { swept = true }
+                            do { try await Task.sleep(for:.milliseconds(4650)) } catch { return }
+                        }
+                    }
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(Color(red:244/255,green:200/255,blue:77/255)))
+            .shadow(color:.yellow.opacity(0.25),radius:8)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct GradeBadge: View {
+    let grade: CourseGrade
+
+    var body: some View {
+        let letter = GradeScale.letter(grade.percent)
+        let perfect = grade.score == grade.points
+        Text(verbatim:grade.label + (letter.map { " · " + $0 } ?? ""))
+            .fontWeight(perfect ? .heavy : .bold)
+            .foregroundStyle(perfect ? Color(red:113/255,green:69/255,blue:0) : Color.gradeAccent(letter))
+            .padding(.horizontal,perfect ? 7 : 0)
+            .padding(.vertical,perfect ? 2 : 0)
+            .background { if perfect { PerfectScoreBackground() } }
+    }
+}
+
+private struct GradeCategoryLabel: View {
+    let weights: CourseWeights?
+    let itemID: Int
+    var body: some View {
+        if let weights, let id = weights.assignments[String(itemID)],
+           let category = weights.categories.first(where:{ $0.id == id }) {
+            let weight = category.percent.trimmingCharacters(in:.whitespacesAndNewlines)
+            Text(verbatim:category.name + " · " + weight + "%")
+                .font(.caption.bold()).foregroundStyle(Color.lavender)
+                .accessibilityLabel(Text(verbatim:"\(category.name), weight \(weight)%"))
         }
     }
 }
@@ -956,19 +1021,21 @@ private struct GradeHistoryView: View {
     @State private var days = 7
     @State private var search = ""
     var body: some View {
-        let rows = data.grades.history(at:Date(),days:days == 0 ? nil : days,query:search)
+        let now = Date()
+        let rows = data.grades.history(at:now,days:days == 0 ? nil : days,query:search)
+        let ignored = data.ignoredGrades.history(at:now,days:days == 0 ? nil : days,query:search)
         List {
             Picker("Grade history",selection:$days) {
                 Text("7 days").tag(7)
                 Text("30 days").tag(30)
                 Text("All").tag(0)
             }.pickerStyle(.segmented).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-            if rows.isEmpty {
+            if rows.isEmpty && ignored.isEmpty {
                 ContentUnavailableView(search.isEmpty ? "No grades in this period" : "No matching grades",
                     systemImage:"text.magnifyingglass",
                     description:Text("Try All or search for a different course or assignment."))
                     .listRowBackground(Color.clear)
-            } else {
+            } else if !rows.isEmpty {
                 Section {
                     ForEach(rows) { grade in
                         let tint = Color.gradeAccent(GradeScale.letter(grade.percent))
@@ -976,9 +1043,10 @@ private struct GradeHistoryView: View {
                             Text(verbatim:CourseIcon.symbol(grade.course.name) + " " + grade.course.name)
                                 .font(.caption.bold()).foregroundStyle(Color.lavender)
                             Text(verbatim:grade.item.name).font(.headline)
+                            GradeCategoryLabel(weights:data.courses.first(where:{ $0.id == grade.course.id })?.weights,itemID:grade.item.id)
                             if grade.item.adjustment != nil { Text("Changed locally").font(.caption.bold()).foregroundStyle(.orange) }
                             HStack {
-                                Text(grade.label).font(.title3.bold()).foregroundStyle(tint)
+                                GradeBadge(grade:grade).font(.title3)
                                 Text(GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
                                     .font(.subheadline)
                             }
@@ -995,6 +1063,18 @@ private struct GradeHistoryView: View {
                     Text(rows.count == 1 ? "1 grade" : "\(rows.count) grades")
                 } footer: {
                     Text("Based on Canvas grading dates. Excused and omitted assignments are excluded. Undated grades appear under All.")
+                }
+            }
+            if !ignored.isEmpty {
+                Section("Ignored for grading") {
+                    ForEach(ignored) { grade in
+                        VStack(alignment:.leading,spacing:6) {
+                            Text(verbatim:grade.course.name).font(.caption.bold())
+                            Text(verbatim:grade.item.name).font(.headline)
+                            GradeCategoryLabel(weights:data.courses.first(where:{ $0.id == grade.course.id })?.weights,itemID:grade.item.id)
+                            Label("Canvas · " + grade.label,systemImage:"minus.circle").font(.subheadline)
+                        }.foregroundStyle(Color.muted).padding(.vertical,5)
+                    }
                 }
             }
         }.scrollContentBackground(.hidden).background(Color.ink)
@@ -3202,7 +3282,7 @@ private struct PersonalDashboard: View {
                 updatesOpen = true
             }
         }
-        let recent = grades.history(at:now,days:7)
+        let recent = grades.history(at:now,days:7) + data.ignoredGrades.history(at:now,days:7)
         NavigationLink {
             GradeHistoryView(data:data)
         } label: {
@@ -3312,9 +3392,10 @@ private struct PersonalDashboard: View {
         return VStack(alignment:.leading,spacing:7) {
             Text(verbatim:grade.course.name).font(.caption.bold()).foregroundStyle(Color.lavender)
             Text(verbatim:grade.item.name).font(.headline)
+            GradeCategoryLabel(weights:data.courses.first(where:{ $0.id == grade.course.id })?.weights,itemID:grade.item.id)
             if grade.item.adjustment != nil { Text("Changed locally").font(.caption.bold()).foregroundStyle(.orange) }
             HStack {
-                Text(grade.label).font(.title3.bold()).foregroundStyle(done ? Color.muted : Color.orange)
+                GradeBadge(grade:grade).font(.title3)
                 Text(GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
                     .foregroundStyle(Color.muted)
             }
@@ -3390,13 +3471,14 @@ private struct PersonalDashboard: View {
     }
 
     private func assignment(_ source: WorkItem, _ course:Int) -> some View {
-        let row = snapshot?.courses.first(where:{ $0.id == course })?.items.first(where:{ $0.id == source.id }) ?? source
+        let subject = savedSnapshot?.courses.first(where:{ $0.id == course })
+        let row = subject?.items.first(where:{ $0.id == source.id }) ?? source
         return DisclosureGroup {
             VStack(alignment:.leading, spacing:8) {
                 if let points = row.points_possible {
                     Text("Points possible · " + GradeNumber.text(points)).font(.subheadline)
                 }
-                if let data = savedSnapshot, let subject = data.courses.first(where:{ $0.id == course }),
+                if let data = savedSnapshot, let subject,
                    let weights = subject.weights {
                     Picker("Grade category",selection:Binding(get:{ weights.assignments[String(row.id)] ?? "" },set:{ value in
                         do { savedSnapshot = try store.categorize([row.id:value],course:subject,in:data) }
@@ -3430,13 +3512,14 @@ private struct PersonalDashboard: View {
                 }
             }.frame(maxWidth:.infinity, alignment:.leading).padding(.vertical,8)
         } label: {
-            assignmentLabel(row)
+            assignmentLabel(row,subject:subject)
         }.accessibilityHint("Show or hide assignment details")
     }
 
-    private func assignmentLabel(_ row: WorkItem) -> some View {
+    private func assignmentLabel(_ row: WorkItem,subject:CanvasCourse?) -> some View {
         VStack(alignment:.leading,spacing:5) {
             Text(verbatim:row.name).font(.headline)
+            GradeCategoryLabel(weights:subject?.weights,itemID:row.id)
             if row.id < 0 { Label("Local assignment",systemImage:"iphone").font(.caption.bold()).foregroundStyle(.orange) }
             if let date = row.due { Text(date.formatted()).font(.subheadline).foregroundStyle(Color.muted) }
             if row.submission?.excused == true { Text("Excused") }
@@ -3446,7 +3529,13 @@ private struct PersonalDashboard: View {
             else if let score = row.effectiveScore {
                 if row.adjustment != nil { Label("Changed locally",systemImage:"pencil.circle").foregroundStyle(.orange) }
                 if row.submission?.missing == true { Text("Missing").font(.caption.bold()).foregroundStyle(.pink).padding(.horizontal,8).padding(.vertical,4).background(.pink.opacity(0.15),in:Capsule()) }
-                Text(score.formatted() + (row.points_possible.map { " / " + GradeNumber.text($0) } ?? ""))
+                HStack(spacing:10) {
+                    if let subject, let grade = CourseGrade(subject.info,row) {
+                        GradeBadge(grade:grade)
+                    }
+                    Text(score.formatted() + (row.points_possible.map { " / " + GradeNumber.text($0) } ?? ""))
+                        .font(.subheadline)
+                }
             } else if row.submission?.missing == true { Text("Missing").font(.caption.bold()).foregroundStyle(.pink).padding(.horizontal,8).padding(.vertical,4).background(.pink.opacity(0.15),in:Capsule()) }
             else { Text(row.pending ? "Outstanding" : "Submitted").foregroundStyle(row.pending ? Color.cyan : Color.mint) }
         }
