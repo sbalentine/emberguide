@@ -1,5 +1,32 @@
 import XCTest
 final class DisclosureTests:XCTestCase {
+    func testCollapsibleSections() {
+        let app = XCUIApplication()
+        app.launchArguments = ["sectionBanners"]
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launch()
+        let menu = app.buttons["Jump to section"]
+        XCTAssertTrue(menu.waitForExistence(timeout:12))
+        for (link, title, row) in [("Grade reviews","Grades below 70%","Mark reviewed"),
+                                   ("Past due","Past due","Overdue essay"),
+                                   ("No due date","No due date","Undated essay")] {
+            menu.tap()
+            app.buttons[link].tap()
+            let banner = app.buttons.matching(NSPredicate(format:"label BEGINSWITH[c] %@",title)).firstMatch
+            let item = app.buttons.matching(NSPredicate(format:"label CONTAINS %@",row)).firstMatch
+            guard banner.waitForExistence(timeout:4), item.waitForExistence(timeout:4) else {
+                XCTFail(app.debugDescription)
+                return
+            }
+            banner.tap()
+            XCTAssertTrue(item.waitForNonExistence(timeout:3))
+            XCTAssertEqual(banner.value as? String,"Collapsed")
+            banner.tap()
+            XCTAssertTrue(item.waitForExistence(timeout:3))
+            XCTAssertEqual(banner.value as? String,"Expanded")
+        }
+    }
+
     func testSlowCanvasSettings() {
         let app = XCUIApplication()
         app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString

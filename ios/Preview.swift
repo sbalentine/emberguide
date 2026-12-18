@@ -2461,6 +2461,7 @@ private struct PersonalDashboard: View {
     private typealias Day = SchoolSnapshot.DeadlineGroup
     @State private var selectedDay: Day?
     @Environment(\.dynamicTypeSize) private var dayTextSize
+    @State private var collapsedSections: Set<Destination> = []
     @State private var reviewHistory = false
     @State private var reviewError = false
     @State private var spark = false
@@ -3111,23 +3112,48 @@ private struct PersonalDashboard: View {
         if let selectedDay { workSection(selectedDay,groups[selectedDay] ?? []) }
     }
 
+    private func sectionBanner(_ title:String, symbol:String, color:Color, target:Destination) -> some View {
+        let collapsed = collapsedSections.contains(target)
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration:0.2)) {
+                if collapsed { collapsedSections.remove(target) }
+                else { collapsedSections.insert(target) }
+            }
+        } label: {
+            HStack {
+                Label(title,systemImage:symbol)
+                Spacer()
+                Image(systemName:collapsed ? "chevron.forward" : "chevron.down")
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(color)
+            .frame(minHeight:44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim:title))
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+    }
+
     @ViewBuilder private func gradeReviews(_ data: SchoolSnapshot,all:[CourseGrade]) -> some View {
         let pending = all.filter { !data.reviewed($0) }
         let done = all.filter { data.reviewed($0) }
         Section {
-            if pending.isEmpty {
-                Label("No grades awaiting review",systemImage:"checkmark.circle").foregroundStyle(Color.muted)
-            }
-            ForEach(pending) { grade in reviewRow(grade,data).listRowBackground(Color.orange.opacity(0.105)) }
-            if !done.isEmpty {
-                DisclosureGroup("Reviewed (\(done.count))",isExpanded:$reviewHistory) {
-                    ForEach(done) { grade in reviewRow(grade,data) }
+            if !collapsedSections.contains(.reviews) {
+                if pending.isEmpty {
+                    Label("No grades awaiting review",systemImage:"checkmark.circle").foregroundStyle(Color.muted)
+                }
+                ForEach(pending) { grade in reviewRow(grade,data).listRowBackground(Color.orange.opacity(0.105)) }
+                if !done.isEmpty {
+                    DisclosureGroup("Reviewed (\(done.count))",isExpanded:$reviewHistory) {
+                        ForEach(done) { grade in reviewRow(grade,data) }
+                    }
                 }
             }
         } header: {
-            Label("Grades below 70% · \(pending.count) to review",systemImage:"checkmark.circle").foregroundStyle(Color.orange)
+            sectionBanner("Grades below 70% · \(pending.count) to review",symbol:"checkmark.circle",color:.orange,target:.reviews)
         } footer: {
-            if !all.isEmpty { Text("Reviews stay on this device. A changed grade returns to this list.") }
+            if !collapsedSections.contains(.reviews) && !all.isEmpty { Text("Reviews stay on this device. A changed grade returns to this list.") }
         }.id(Destination.reviews)
     }
 
@@ -3189,21 +3215,27 @@ private struct PersonalDashboard: View {
         let title = day.rawValue
         let symbol = day == .missing ? "exclamationmark.circle.fill" : "calendar"
         return Section {
-            if rows.isEmpty {
-                Text(day == .missing ? "No work marked missing in Canvas." : "Nothing due \(title.lowercased()).")
-                    .foregroundStyle(Color.muted)
-            }
-            ForEach(rows) { row in
-                VStack(alignment:.leading,spacing:4) {
-                    Text(verbatim:CourseIcon.symbol(row.course.name) + " " + row.course.name).font(.caption.bold()).foregroundStyle(color)
-                    if day == .today, let due = row.deadline, due < Date() {
-                        Label("Past due",systemImage:"clock").font(.caption.bold()).foregroundStyle(.orange)
-                    }
-                    assignment(row.item,row.course.id)
-                }.listRowBackground(color.opacity(0.085))
+            if !collapsedSections.contains(.work(day)) {
+                if rows.isEmpty {
+                    Text(day == .missing ? "No work marked missing in Canvas." : "Nothing due \(title.lowercased()).")
+                        .foregroundStyle(Color.muted)
+                }
+                ForEach(rows) { row in
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(verbatim:CourseIcon.symbol(row.course.name) + " " + row.course.name).font(.caption.bold()).foregroundStyle(color)
+                        if day == .today, let due = row.deadline, due < Date() {
+                            Label("Past due",systemImage:"clock").font(.caption.bold()).foregroundStyle(.orange)
+                        }
+                        assignment(row.item,row.course.id)
+                    }.listRowBackground(color.opacity(0.085))
+                }
             }
         } header: {
-            Label("\(title) · \(rows.count)",systemImage:symbol).foregroundStyle(color)
+            if day == .overdue || day == .undated {
+                sectionBanner("\(title) · \(rows.count)",symbol:symbol,color:color,target:.work(day))
+            } else {
+                Label("\(title) · \(rows.count)",systemImage:symbol).foregroundStyle(color)
+            }
         }.id(Destination.work(day))
     }
 

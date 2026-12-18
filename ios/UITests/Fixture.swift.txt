@@ -20,6 +20,8 @@ private struct FixtureTransport: CanvasTransport {
         case "profile": payload = #"{"id":1,"name":"Sample Student"}"#
         case "courses": payload = #"[{"id":1,"name":"Science","enrollments":[{"type":"student"}]},{"id":2,"name":"History","enrollments":[{"type":"student","current_period_computed_current_score":"88","current_period_computed_current_grade":"B+"}]},{"id":3,"name":"Advisement","hide_final_grades":true},{"id":4,"name":"English"}]"#
         case "enrollments": payload = #"[{"user_id":1,"course_id":4,"type":"StudentEnrollment","grades":{"current_score":"94","current_grade":"A"}}]"#
+        case "assignments" where CommandLine.arguments.contains("sectionBanners") && url.path.contains("/2/"):
+            payload = #"[{"id":51,"name":"Overdue essay","due_at":"2020-01-06T21:00:00Z"},{"id":52,"name":"Undated essay"}]"#
         default: payload = (url.path.contains("/3/") || url.path.contains("/4/")) ? "[]" : url.path.contains("/2/") ? #"[{"id":5,"name":"Essay","description":"Compare two sources","due_at":"2027-01-06T21:00:00Z"}]"# : #"[{"id":2,"name":"Science lab","due_at":"2027-01-06T21:00:00Z","submission":{"missing":true,"score":0,"graded_at":"2026-12-11T12:00:00Z"},"points_possible":20,"description":"<h2>Materials</h2><p>Bring a notebook</p>"},{"id":7,"name":"Field notes","due_at":"2027-01-06T21:00:00Z","points_possible":10,"submission":{"score":9,"graded_at":"2026-12-10T12:00:00Z"}},{"id":8,"name":"Energy","points_possible":10,"submission":{"score":8,"graded_at":"2026-12-08T12:00:00Z"}},{"id":3,"name":"Locked quiz","due_at":"TomorrowDate","locked_for_user":true,"description":"Hidden instructions"}]"#
         }
         let day = Calendar.current.startOfDay(for:Date())
