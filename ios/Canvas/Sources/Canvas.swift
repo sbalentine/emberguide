@@ -379,8 +379,8 @@ struct CanvasReviewStamp: Codable {
     let date: Date
     func matches(_ grade: CourseGrade) -> Bool { score == grade.score && points == grade.points }
 }
-struct CourseWeights: Codable {
-    struct Category: Codable, Identifiable {
+struct CourseWeights: Codable, Equatable {
+    struct Category: Codable, Identifiable, Equatable {
         var id = UUID().uuidString
         var name = ""
         var percent = ""
@@ -761,6 +761,7 @@ extension SchoolSnapshot {
 }
 
 struct SchoolSnapshot: Codable {
+    var automaticCategories:GradeCategorization? = nil
     var earnedBadges:[String:String]? = nil
     var term:SchoolTerm? = nil
     var missingDays:[String:Int]? = nil
@@ -1217,6 +1218,7 @@ struct RestorePoint:Codable,Identifiable {
     let counts:[String:Int]?
     let badges:[String:String]?
     let target:Int?
+    let autoCategorize:Bool?
     var classes:Int { names.count }
     var assignments:Int { work.count }
     init(_ data:SchoolSnapshot) {
@@ -1236,6 +1238,7 @@ struct RestorePoint:Codable,Identifiable {
         counts = data.missingDays
         badges = data.earnedBadges
         target = data.scoreTarget
+        autoCategorize = data.automaticCategories == nil ? nil : true
     }
     func applying(to current:SchoolSnapshot) throws -> SchoolSnapshot {
         guard current.origin == origin, current.student.id == account, names.keys.allSatisfy({$0 < 0}),
@@ -1273,6 +1276,16 @@ struct RestorePoint:Codable,Identifiable {
         data.missingDays = counts
         data.earnedBadges = badges
         data.scoreTarget = target
+        if autoCategorize == true {
+            var settings = data.automaticCategories ?? GradeCategorization()
+            for course in data.courses {
+                if let weights = course.weights {
+                    settings.pending[course.id]?.subtract(weights.assignments.keys.compactMap(Int.init))
+                } else { settings.pending[course.id] = nil }
+            }
+            settings.generated = [:]
+            data.automaticCategories = settings
+        } else { data.automaticCategories = nil }
         return data
     }
 }
@@ -1405,6 +1418,10 @@ struct PersonalStore {
         guard latest.updated == snapshot.updated,
               let index = latest.courses.firstIndex(where:{ $0.id == course }) else { throw SyncIssue.changed }
         latest.courses[index].weights = weights
+        latest.automaticCategories?.generated[course] = nil
+        if let weights {
+            latest.automaticCategories?.pending[course]?.subtract(weights.assignments.keys.compactMap(Int.init))
+        } else { latest.automaticCategories?.pending[course] = nil }
         try JSONEncoder().encode(latest).write(to:file(login),options:protection(login))
         return latest
     }
@@ -1709,6 +1726,10 @@ struct PersonalStore {
                 let local = (value.localWork ?? [:]).values.filter { $0.course == id }.sorted { $0.due < $1.due }
                 value.courses[index].items.append(contentsOf:local.map(WorkItem.init(local:)))
                 value.courses[index].weights = previous.courses.first(where:{ $0.id == id })?.weights
+            }
+            if var automatic = previous.automaticCategories {
+                automatic.collect(from:previous,into:value)
+                value.automaticCategories = automatic
             }
             let stamps = previous.reviews ?? [:]
             var retained = [String:CanvasReviewStamp]()

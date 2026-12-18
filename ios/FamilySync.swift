@@ -189,7 +189,8 @@
       do { try capture() } catch { status = "Local changes awaiting sync" }
     }
     private func capture() throws {
-      let point = RestorePoint(try current())
+      let snapshot = try current()
+      let point = RestorePoint(snapshot)
       let rows = try point.rows()
       guard zone.zoneName == "Family-" + point.workspaceID else { throw SyncIssue.changed }
       if journal.staged == rows { journal.baseline = rows }
@@ -197,7 +198,7 @@
       if journal.backups.isEmpty { journal.backups.append(point) }
       if rows != journal.baseline {
         if !journal.baseline.isEmpty { remember(try point.replacingRows(journal.baseline)) }
-        try journal.capture(rows)
+        try journal.capture(rows, generated:snapshot.automaticCategories?.generated ?? [:])
       }
       try persist()
       if !journal.pending.isEmpty {

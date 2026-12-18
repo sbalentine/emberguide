@@ -501,6 +501,37 @@ extension DisclosureTests {
 }
 
 extension DisclosureTests {
+    func testSparkCategories() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launchArguments = ["fixtureCategories"]
+        app.launch()
+        let science = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(science.waitForExistence(timeout:12))
+        science.tap()
+        app.buttons["Grade weights"].tap()
+        app.navigationBars.buttons["Save"].tap()
+        let bulk = app.buttons["Categorize class with Spark"]
+        XCTAssertTrue(bulk.waitForExistence(timeout:5))
+        let lab = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Science lab'")).firstMatch
+        if !lab.isHittable { app.swipeUp() }
+        lab.tap()
+        let picker = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Grade category'")).firstMatch
+        if !picker.isHittable { app.swipeUp() }
+        picker.tap()
+        app.buttons["Homework"].tap()
+        if !app.buttons["Grade category, Homework"].exists { app.swipeUp() }
+        guard app.buttons["Grade category, Homework"].waitForExistence(timeout:3) else { XCTFail(app.debugDescription); return }
+        for _ in 0..<3 where !bulk.exists || !bulk.isHittable { app.swipeDown() }
+        bulk.tap()
+        app.buttons["Fill unassigned"].tap()
+        XCTAssertTrue(app.staticTexts["Categorized 2 of 2."].waitForExistence(timeout:5))
+        for _ in 0..<3 where !app.buttons["Categorize with Spark"].exists || !app.buttons["Categorize with Spark"].isHittable { app.swipeUp() }
+        guard app.buttons["Grade category, Homework"].waitForExistence(timeout:3) else { XCTFail(app.debugDescription); return }
+        app.buttons["Categorize with Spark"].tap()
+        XCTAssertTrue(app.buttons["Grade category, Tests"].waitForExistence(timeout:3))
+    }
+
     func testNewestAssignments() {
         let app = XCUIApplication()
         app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString

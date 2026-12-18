@@ -1204,3 +1204,31 @@ extension CanvasTests {
         XCTAssertThrowsError(try store.refreshAutomatic(active))
     }
 }
+
+extension CanvasTests {
+    @MainActor func testNewGradesQueueAndManualPrecedence() async throws {
+        let initial = (200,#"[{"id":1,"name":"Lab","submission":{"score":7}},{"id":2,"name":"Test"}]"#,nil as String?)
+        let posted = (200,#"[{"id":1,"name":"Lab","submission":{"score":8}},{"id":2,"name":"Test","submission":{"score":0}},{"id":3,"name":"Paper","submission":{"score":5}}]"#,nil as String?)
+        stub.responses = [profile,courses,initial,profile,courses,posted,profile,courses,posted]
+        let login = api.login
+        let data = try await store.sync(login,replacing:true)
+        XCTAssertNil(data.automaticCategories)
+        let weights = CourseWeights(categories:[.init(id:"lab",name:"Labs",percent:"40"),
+            .init(id:"test",name:"Tests",percent:"60")],assignments:["1":"lab"])
+        let saved = try store.saveWeights(weights,course:8,in:data)
+        let enabled = try store.setAutomaticCategories(true,in:saved)
+        XCTAssertTrue(enabled.automaticCategories?.pending.isEmpty == true)
+        let fresh = try await store.sync(login,replacing:false)
+        XCTAssertEqual(try store.restore(login).automaticCategories?.pending[8],[2,3])
+        let course = try XCTUnwrap(fresh.courses.first)
+        XCTAssertThrowsError(try store.categorize([2:"bad"],course:course,in:fresh))
+        let manual = try store.categorize([2:"lab"],course:course,in:fresh)
+        XCTAssertEqual(manual.automaticCategories?.pending[8],[3])
+        XCTAssertThrowsError(try store.categorize([2:"test"],course:course,in:fresh,automatic:true))
+        _ = try store.categorize([3:"test"],course:course,in:fresh,automatic:true)
+        let reloaded = try await store.sync(login,replacing:false)
+        XCTAssertEqual(reloaded.courses.first?.weights?.assignments,["1":"lab","2":"lab","3":"test"])
+        XCTAssertTrue(reloaded.automaticCategories?.pending.isEmpty == true)
+        XCTAssertNil(try store.setAutomaticCategories(false,in:reloaded).automaticCategories)
+    }
+}

@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory(prefix='EmberGuideUI-') as tmp:
     app = app.replace('                picking = true',r'''                if CommandLine.arguments.contains("testCalendarFile") {
                     preview = SchoolDateImport(text:"BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Robotics club\nDTSTART:20270301\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT\nEND:VCALENDAR")
                 } else { picking = true }''')
+    # Use a deterministic category choice only in the disposable simulator app.
+    app = app.replace('    static var available:Bool {', '    static var available:Bool {\n        if CommandLine.arguments.contains("fixtureCategories") { return true }')
+    app = app.replace('        guard #available(iOS 26.0, *), let weights = course.weights', '        if CommandLine.arguments.contains("fixtureCategories") { return course.weights?.categories.first?.id }\n        guard #available(iOS 26.0, *), let weights = course.weights')
     # Exercise the production conversation state with deterministic on-device model output.
     app = app.replace('    private var unavailable: String? {','''    private var unavailable: String? {
         if CommandLine.arguments.contains("fixtureThread") { return nil }''')

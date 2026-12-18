@@ -73,3 +73,11 @@ Each comment merges independently. Explicit changes override initial unread flag
 - [ ] Repeat offline, terminate and reopen the app, then reconnect. Change different comments concurrently and verify both changes survive.
 - [ ] Verify a different Apple account using the same shared workspace retains independent flags. Switch iCloud accounts and confirm the original ledger pauses.
 - [ ] Verify the private default-zone record has no text, tokens or names and no feedback flags appear in the shared zone.
+
+## Shared grade categories
+
+Each weighted class shares its category names, percentages and one category choice per assignment. Open an assignment to pick a category or ask Spark. On the class screen, **Categorize class with Spark** can fill unassigned work or replace existing choices. Locked assignments and uncertain suggestions are skipped. These choices affect EmberGuide estimates and leave Canvas unchanged.
+
+**Settings → Spark → Categorize new grades** is off by default. With Family Sync enabled, changing it affects the family workspace. A Canvas refresh queues newly posted or changed grades in visible weighted classes, including zero scores. A device with available Apple Intelligence processes its queue while EmberGuide is active. Pending tasks and model prompts stay local. A manual category takes precedence over an automatic suggestion. Update all devices to get per-assignment conflict handling.
+
+For a device check, assign two different items offline on two family accounts and reconnect. Verify both assignments, their weighted estimate and the automation toggle agree. Next, manually assign a newly graded item while a second device is categorizing it. Confirm the manual choice appears on both.
