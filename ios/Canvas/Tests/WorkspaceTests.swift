@@ -117,3 +117,66 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertTrue(CloudIssue.message(CKError(.quotaExceeded))?.contains("full") == true)
   }
 }
+
+extension WorkspaceTests {
+  func testFamilyCategoriesMergePerAssignment() throws {
+    var data = school()
+    let info = ClassInfo(id:11,name:"Science",hide_final_grades:nil,enrollments:nil)
+    var weights = CourseWeights(categories:[.init(id:"a",name:"Labs",percent:"60"),
+      .init(id:"b",name:"Tests",percent:"40")],assignments:["1":"b"])
+    func rows(_ value:CourseWeights) throws -> WorkspaceRows {
+      data.courses = [CanvasCourse(weights:value,info:info,items:[])]
+      return try RestorePoint(data).rows()
+    }
+    var phone = WorkspaceJournal()
+    try phone.capture(rows(weights))
+    var mac = phone
+    var changed = weights
+    changed.assignments["1"] = nil
+    changed.assignments["2"] = "a"
+    try phone.capture(rows(changed))
+    weights.assignments["3"] = "b"
+    weights.categories[0].name = "Experiments"
+    try mac.capture(rows(weights))
+    phone.edits.merge(mac.edits) { existing,_ in existing }
+    let copy = try JSONDecoder().decode(WorkspaceJournal.self,from:JSONEncoder().encode(phone))
+    let applied = try RestorePoint(data).replacingRows(copy.merged()).applying(to:data)
+    XCTAssertEqual(applied.courses.first?.weights?.categories,weights.categories)
+    XCTAssertEqual(applied.courses.first?.weights?.assignments,["2":"a","3":"b"])
+    XCTAssertNil(applied.automaticCategories)
+  }
+}
+
+extension WorkspaceTests {
+  func testSharedAutomationAndManualAssignmentWinAcrossAccounts() throws {
+    var data = school()
+    let info = ClassInfo(id:11,name:"Science",hide_final_grades:nil,enrollments:nil)
+    let weights = CourseWeights(categories:[.init(id:"a",name:"Labs",percent:"60"),
+      .init(id:"b",name:"Tests",percent:"40")])
+    data.courses = [CanvasCourse(weights:weights,info:info,items:[])]
+    var manual = WorkspaceJournal()
+    try manual.capture(RestorePoint(data).rows())
+    data.automaticCategories = GradeCategorization(pending:[11:[32]])
+    try manual.capture(RestorePoint(data).rows())
+    let shared = try RestorePoint(data).replacingRows(manual.merged()).applying(to:school())
+    XCTAssertEqual(shared.automaticCategories,GradeCategorization())
+    var spark = manual
+    data.courses[0].weights?.assignments["32"] = "a"
+    try manual.capture(RestorePoint(data).rows())
+    data.scoreTarget = 88
+    try spark.capture(RestorePoint(data).rows())
+    data.courses[0].weights?.assignments["32"] = "b"
+    try spark.capture(RestorePoint(data).rows(),generated:[11:["32":"b"]])
+    manual.edits.merge(spark.edits) { prior,_ in prior }
+    spark.edits.merge(manual.edits) { prior,_ in prior }
+    XCTAssertEqual(try spark.merged(),try manual.merged())
+    let result = try RestorePoint(data).replacingRows(spark.merged()).applying(to:data)
+    XCTAssertEqual(result.courses[0].weights?.assignments["32"],"a")
+    XCTAssertNil(result.automaticCategories?.pending[11]?.first)
+    var disabled = result
+    disabled.automaticCategories = nil
+    try spark.capture(RestorePoint(result).rows())
+    try spark.capture(RestorePoint(disabled).rows())
+    XCTAssertNil(try RestorePoint(result).replacingRows(spark.merged()).applying(to:result).automaticCategories)
+  }
+}

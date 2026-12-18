@@ -50,7 +50,7 @@
             withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
         }
       }
-      for field in ["order", "hidden", "term", "target"] {
+      for field in ["order", "hidden", "term", "target", "autoCategorize"] {
         if let value = raw[field] {
           result[field] = try JSONSerialization.data(
             withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
@@ -67,7 +67,7 @@
       for (key, data) in rows {
         let path = key.components(separatedBy: "/")
         let value = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
-        if path.count == 1, ["order", "hidden", "term", "target"].contains(key) {
+        if path.count == 1, ["order", "hidden", "term", "target", "autoCategorize"].contains(key) {
           raw[key] = value
         } else if path.count == 2,
           [
@@ -94,6 +94,9 @@
     let key: String
     let value: Data?
     let fields: [String]?
+    var assignmentIDs: [String]? = nil
+    var automaticIDs: [String]? = nil
+    var autoCategorize: Bool? = nil
   }
   struct WorkspaceJournal: Codable {
     var slot: UUID?
@@ -103,10 +106,12 @@
     var engineState: Data?
     var backups = [RestorePoint]()
     var staged: WorkspaceRows?
-    mutating func capture(_ rows: WorkspaceRows) throws {
+    mutating func capture(_ rows: WorkspaceRows, generated: [Int:[String:String]] = [:]) throws {
       let clock = (edits.values.map(\.clock).max() ?? 0) + 1
       for key in Set(rows.keys).union(baseline.keys) where rows[key] != baseline[key] {
         var fields: [String]?
+        var assignmentIDs: [String]?
+        var automaticIDs: [String]?
         if let old = baseline[key], let new = rows[key],
           ["work/", "weights/", "reviews/", "edits/"].contains(where: key.hasPrefix)
             || key == "term"
@@ -115,8 +120,20 @@
             let b = try JSONSerialization.jsonObject(with: new) as? [String: NSObject]
           else { throw SyncIssue.changed }
           fields = Set(a.keys).union(b.keys).filter { a[$0] != b[$0] }.sorted()
+          if key.hasPrefix("weights/"), fields?.contains("assignments") == true,
+            let before = a["assignments"] as? [String:String],
+            let after = b["assignments"] as? [String:String] {
+            assignmentIDs = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }.sorted()
+            if let course = Int(key.dropFirst("weights/".count)), let choices = generated[course] {
+              automaticIDs = assignmentIDs?.filter { after[$0] != nil && choices[$0] == after[$0] }
+            }
+          }
         }
-        let edit = WorkspaceEdit(clock: clock, key: key, value: rows[key], fields: fields)
+        // Older clients replay a nil value as a harmless removal of an unknown key.
+        let preference = key == "autoCategorize"
+        let edit = WorkspaceEdit(clock: clock, key: key, value: preference ? nil : rows[key],
+          fields: fields, assignmentIDs: assignmentIDs, automaticIDs: automaticIDs,
+          autoCategorize: preference ? rows[key] != nil : nil)
         edits[edit.id] = edit
         pending.insert(edit.id)
       }
@@ -125,12 +142,28 @@
     func merged() throws -> WorkspaceRows {
       var rows = WorkspaceRows()
       for edit in edits.values.sorted(by: { ($0.clock, $0.id) < ($1.clock, $1.id) }) {
-        if let fields = edit.fields, let value = edit.value {
+        if edit.key == "autoCategorize" {
+          rows[edit.key] = edit.autoCategorize == true ? Data("true".utf8) : nil
+        } else if let fields = edit.fields, let value = edit.value {
           guard let old = rows[edit.key] else { continue }
           guard var a = try JSONSerialization.jsonObject(with: old) as? [String: Any],
             let b = try JSONSerialization.jsonObject(with: value) as? [String: Any]
           else { throw SyncIssue.changed }
-          for field in fields { a[field] = b[field] }
+          for field in fields {
+            if field == "assignments", edit.key.hasPrefix("weights/"), let ids = edit.assignmentIDs,
+              var current = a[field] as? [String:String], let changes = b[field] as? [String:String] {
+              let automatic = Set(edit.automaticIDs ?? [])
+              for id in ids where !automatic.contains(id) || current[id] == nil {
+                current[id] = changes[id]
+              }
+              a[field] = current
+            } else { a[field] = b[field] }
+          }
+          if edit.key.hasPrefix("weights/"), let categories = a["categories"] as? [[String:String]],
+            let choices = a["assignments"] as? [String:String] {
+            let valid = Set(categories.compactMap { $0["id"] })
+            a["assignments"] = choices.filter { valid.contains($0.value) }
+          }
           rows[edit.key] = try JSONSerialization.data(withJSONObject: a, options: .sortedKeys)
         } else {
           rows[edit.key] = edit.value

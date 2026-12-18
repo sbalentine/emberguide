@@ -67,6 +67,68 @@ struct SparkMath {
     }
 }
 
+// The shared switch is represented by the presence of this device-local work list.
+struct GradeCategorization: Codable, Equatable {
+    var pending: [Int:Set<Int>] = [:]
+    var generated: [Int:[String:String]] = [:]
+
+    mutating func collect(from old:SchoolSnapshot, into current:SchoolSnapshot) {
+        let prior = old.gradeValues
+        let latest = current.gradeValues
+        var next = [Int:Set<Int>]()
+        for course in current.courses {
+            guard let weights = course.weights, !(current.hiddenIDs ?? []).contains(course.id),
+                  let previous = prior[course.id] else { continue }
+            for (id,grade) in latest[course.id] ?? [:] {
+                guard weights.assignments[String(id)] == nil,
+                      previous[id] != grade || pending[course.id]?.contains(id) == true else { continue }
+                next[course.id,default:[]].insert(id)
+            }
+        }
+        pending = next
+    }
+}
+
+extension PersonalStore {
+    @MainActor func setAutomaticCategories(_ enabled:Bool, in snapshot:SchoolSnapshot) throws -> SchoolSnapshot {
+        guard let login = try vault.load(), login.origin == snapshot.origin,
+              login.account == snapshot.student.id else { throw SyncIssue.changed }
+        var data = try restore(login)
+        data.automaticCategories = enabled ? GradeCategorization() : nil
+        try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
+        return data
+    }
+
+    // Merge into the latest snapshot after inference. Never replace a concurrent picker or family edit.
+    @MainActor func categorize(_ choices:[Int:String], course:CanvasCourse, in snapshot:SchoolSnapshot,
+                               automatic:Bool = false) throws -> SchoolSnapshot {
+        guard let login = try vault.load(), login.origin == snapshot.origin,
+              login.account == snapshot.student.id else { throw SyncIssue.changed }
+        var data = try restore(login)
+        guard let index = data.courses.firstIndex(where:{ $0.id == course.id }),
+              !(data.hiddenIDs ?? []).contains(course.id),
+              let original = course.weights, var weights = data.courses[index].weights,
+              weights.categories == original.categories else { throw SyncIssue.changed }
+        let valid = Set(weights.categories.map(\.id))
+        let items = Set(data.courses[index].items.map(\.id))
+        for (id,choice) in choices {
+            let key = String(id)
+            guard items.contains(id), choice.isEmpty || valid.contains(choice),
+                  weights.assignments[key] == original.assignments[key] else { throw SyncIssue.changed }
+            if automatic {
+                guard data.automaticCategories?.pending[course.id]?.contains(id) == true,
+                      weights.assignments[key] == nil else { throw SyncIssue.changed }
+            }
+            weights.assignments[key] = choice.isEmpty ? nil : choice
+            data.automaticCategories?.pending[course.id]?.remove(id)
+            data.automaticCategories?.generated[course.id,default:[:]][key] = automatic && !choice.isEmpty ? choice : nil
+        }
+        data.courses[index].weights = weights
+        try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
+        return data
+    }
+}
+
 extension CourseWeights {
     var values: [String:Double]? {
         guard let values = WeightEditorDraft.parse(rows:categories.map {
