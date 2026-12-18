@@ -274,7 +274,8 @@ struct WorkItem: Codable, Identifiable {
 
     func preparedForDashboard() -> Self {
         var copy = self
-        copy.instructions = locked_for_user == true ? nil : description.map(CanvasInstructions.plain)
+        // A submission lock can coexist with a published description and score.
+        copy.instructions = description.map(CanvasInstructions.plain)
         copy.description = nil
         return copy
     }
@@ -546,9 +547,11 @@ struct CourseModule:Decodable,Identifiable {
         let content_details:Details?
         let locked_for_user:Bool?
         var locked:Bool { locked_for_user == true || content_details?.locked_for_user == true }
-        func assignment(in course:CanvasCourse) -> WorkItem? {
-            guard !locked, type == "Assignment", let content_id, content_id > 0 else { return nil }
-            return course.items.first { $0.id == content_id && $0.locked_for_user != true && $0.published != false }
+        func assignment(in course:CanvasCourse, includeLocked:Bool = false) -> WorkItem? {
+            guard type == "Assignment", published != false, let content_id, content_id > 0,
+                  let work = course.items.first(where: { $0.id == content_id && $0.published != false }),
+                  includeLocked || (!locked && work.locked_for_user != true) else { return nil }
+            return work
         }
     }
     let id:Int

@@ -138,14 +138,36 @@ extension CanvasTests {
         XCTAssertEqual(CanvasInstructions.plain("<p>Visible</p><script>secret"),"Visible")
         XCTAssertTrue(CanvasInstructions.plain(String(repeating:"a",count:20_001)).hasSuffix("See Canvas for the rest."))
     }
+    @MainActor func testLockedAssignmentDetailsAndGradeOverrides() async throws {
+        let login = api.login
+        let row = #"[{"id":5,"name":"Lab","locked_for_user":true,"points_possible":20,"submission":{"score":17}}]"#
+        stub.responses = [profile,courses,(200,row,nil)]
+        var data = try await store.sync(login,replacing:true)
+        let link = try JSONDecoder().decode(CourseModule.Item.self,from:Data(
+            #"{"id":3,"title":"Lab","type":"Assignment","content_id":5,"locked_for_user":true}"#.utf8))
+        XCTAssertNil(link.assignment(in:data.courses[0]))
+        let item = try XCTUnwrap(link.assignment(in:data.courses[0],includeLocked:true))
+        XCTAssertNil(item.instructions)
+        XCTAssertEqual(item.postedGrade,"17/20")
+        data = try store.setGrade(.score(19),course:8,item:item,in:data)
+        XCTAssertEqual(try store.restore(login).grades.first?.score,19)
+        data = try store.setGrade(.ignored,course:8,item:data.courses[0].items[0],in:data)
+        XCTAssertTrue(data.grades.isEmpty)
+        XCTAssertEqual(data.ignoredGrades.first?.score,17)
+        data = try store.setGrade(nil,course:8,item:data.courses[0].items[0],in:data)
+        XCTAssertEqual(data.grades.first?.score,17)
+        XCTAssertEqual(data.courses[0].items[0].locked_for_user,true)
+        XCTAssertEqual(stub.requests.count,3)
+    }
+
     @MainActor func testInstructionsOffline() async throws {
         let login = api.login
-        stub.responses = [profile,courses,(200,#"[{"id":4,"name":"Lab","description":"<p>Read chapter 2</p>"},{"id":5,"name":"Later","locked_for_user":true,"description":"Private text"},{"id":6,"name":"None"}]"#,nil)]
+        stub.responses = [profile,courses,(200,#"[{"id":4,"name":"Lab","description":"<p>Read chapter 2</p>"},{"id":5,"name":"Later","locked_for_user":true,"description":"<p>Read chapter 3</p>"},{"id":6,"name":"None"}]"#,nil)]
         _ = try await store.sync(login,replacing:true)
         let restored = try store.restore(login)
-        XCTAssertEqual(restored.courses[0].items.map(\.instructions),["Read chapter 2",nil,nil])
+        XCTAssertEqual(restored.courses[0].items.map(\.instructions),["Read chapter 2","Read chapter 3",nil])
         let serialized = String(decoding:try Data(contentsOf:store.file(login)),as:UTF8.self)
-        XCTAssertFalse(serialized.contains("Private text"))
+        XCTAssertEqual(restored.courses[0].items[1].locked_for_user,true)
         XCTAssertFalse(serialized.contains("<p>"))
         XCTAssertEqual(stub.requests.count,3)
     }

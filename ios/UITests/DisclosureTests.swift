@@ -594,6 +594,35 @@ extension DisclosureTests {
         XCTAssertTrue(app.buttons["Grade category, Tests"].waitForExistence(timeout:3))
     }
 
+    func testLockedAssignmentGrade() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launchArguments = ["lockedGrade"]
+        app.launch()
+        let science = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(science.waitForExistence(timeout:12))
+        science.tap()
+        app.buttons["Class modules"].tap()
+        let lab = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Science lab'")).firstMatch
+        XCTAssertTrue(lab.waitForExistence(timeout:6))
+        lab.tap()
+        XCTAssertTrue(app.staticTexts["Locked in Canvas"].waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["17 / 20"].exists)
+        app.buttons["Change grade"].tap()
+        let field = app.textFields["Earned points"]
+        field.tap()
+        field.typeText("19")
+        app.buttons["Save score"].tap()
+        XCTAssertTrue(app.staticTexts["19 / 20"].waitForExistence(timeout:4))
+        app.buttons["Restore Canvas grade"].tap()
+        XCTAssertTrue(app.staticTexts["17 / 20"].waitForExistence(timeout:4))
+        app.buttons["Ignore for grading"].tap()
+        app.buttons["Include in grading"].tap()
+        XCTAssertTrue(app.staticTexts["17 / 20"].waitForExistence(timeout:4))
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["Bring a notebook"].waitForExistence(timeout:4))
+    }
+
     func testNewestAssignments() {
         let app = XCUIApplication()
         app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
@@ -614,7 +643,8 @@ extension DisclosureTests {
         XCTAssertLessThan(lab.frame.minY, notes.frame.minY)
         quiz.tap()
         XCTAssertTrue(app.staticTexts["Locked in Canvas"].waitForExistence(timeout:4))
-        XCTAssertFalse(app.staticTexts["Hidden instructions"].exists)
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["Quiz instructions"].waitForExistence(timeout:4))
         XCTAssertFalse(app.buttons["Change grade"].exists)
     }
 }
