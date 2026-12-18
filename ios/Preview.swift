@@ -706,6 +706,176 @@ private struct SparkCategoryButton:View {
     }
 }
 
+private struct AssignmentDetail: View {
+    @Binding var snapshot: SchoolSnapshot?
+    let courseID: Int
+    let itemID: Int
+    var change: GradeUpdate? = nil
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: LocalAssignment?
+    @State private var original: SchoolSnapshot?
+    @State private var failed = false
+    private var store: PersonalStore { CanvasRefresh.store }
+
+    var body: some View {
+        Group {
+            if let data = snapshot,
+               let course = data.visibleSnapshot.courses.first(where: { $0.id == courseID }),
+               let item = course.items.first(where: { $0.id == itemID }) {
+                List {
+                    overview(data, course, item)
+                    grading(data, course, item)
+                    if item.id > 0 && item.locked_for_user != true {
+                        Section("Instructions") { SavedInstructions(text:item.instructions ?? "") }
+                        let feedback = (data.messages ?? []).filter {
+                            $0.courseID == courseID && $0.assignmentID == itemID
+                        }
+                        if !feedback.isEmpty {
+                            Section("Feedback") {
+                                ForEach(feedback) { message in
+                                    VStack(alignment:.leading,spacing:6) {
+                                        if let date = timestamp(message.date) {
+                                            Text(date.formatted()).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Text(verbatim:message.body.isEmpty ? "Comment without text" : message.body)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden).background(Color.ink)
+                .scrollDismissesKeyboard(.interactively)
+            } else {
+                ContentUnavailableView("Assignment unavailable",systemImage:"doc.questionmark")
+            }
+        }
+        .navigationTitle("Assignment").navigationBarTitleDisplayMode(.inline)
+        .alert("Couldn’t save this change",isPresented:$failed) { Button("OK",role:.cancel) {} }
+        .sheet(item:$draft,onDismiss:{
+            original = nil
+            if snapshot?.localWork?[itemID] == nil { dismiss() }
+        }) { local in
+            LocalWorkEditor(draft:local,points:String(local.points),
+                score:local.score.map { String($0) } ?? "",existing:true) { value,remove in
+                guard let original else { throw SyncIssue.changed }
+                snapshot = try store.saveLocal(value,remove:remove,in:original)
+            }
+        }
+    }
+
+    private func timestamp(_ value:String?) -> Date? {
+        guard let value else { return nil }
+        return (try? Date(value,strategy:.iso8601)) ??
+            (try? Date(value,strategy:.iso8601.time(includingFractionalSeconds:true)))
+    }
+
+    private func overview(_ data:SchoolSnapshot, _ course:CanvasCourse, _ item:WorkItem) -> some View {
+        Section {
+            VStack(alignment:.leading,spacing:10) {
+                Text(verbatim:CourseIcon.symbol(course.info.name) + " " + course.info.name)
+                    .font(.subheadline.bold()).foregroundStyle(Color.lavender)
+                Text(verbatim:item.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                if item.locked_for_user == true {
+                    Label("Locked in Canvas",systemImage:"lock.fill")
+                } else {
+                    if item.submission?.excused == true { Label("Excused",systemImage:"minus.circle") }
+                    else if item.submission?.missing == true {
+                        Label("Missing",systemImage:"exclamationmark.circle").foregroundStyle(.pink)
+                    } else if item.submission?.late == true {
+                        Label("Late",systemImage:"clock").foregroundStyle(.orange)
+                    } else if item.id < 0 {
+                        Label(item.pending ? "Local assignment" : "Completed locally",systemImage:"iphone")
+                    } else if item.postedGrade != nil {
+                        Label("Graded",systemImage:"checkmark.seal").foregroundStyle(.mint)
+                    } else if item.pending {
+                        Label("Outstanding",systemImage:"circle").foregroundStyle(.cyan)
+                    } else { Label("Submitted",systemImage:"checkmark.circle").foregroundStyle(.mint) }
+                }
+                Label(item.due.map { "Due " + $0.formatted() } ?? "No due date",systemImage:"calendar")
+                if let submitted = timestamp(item.submission?.submitted_at) {
+                    Label("Submitted " + submitted.formatted(),systemImage:"paperplane")
+                }
+                if let graded = timestamp(item.submission?.graded_at) {
+                    Label("Graded " + graded.formatted(),systemImage:"checkmark.circle")
+                }
+            }.font(.subheadline).padding(.vertical,6)
+            if let url = CanvasAPI.assignmentURL(origin:data.origin,course:courseID,item:itemID) {
+                Link(destination:url) {
+                    HStack {
+                        Text("Open in Canvas").bold()
+                        Spacer()
+                        Image(systemName:"arrow.up.right.square")
+                    }.contentShape(Rectangle())
+                }.accessibilityLabel("Open in Canvas")
+            }
+        }.listRowBackground(Color.panel)
+    }
+
+    @ViewBuilder private func grading(_ data:SchoolSnapshot, _ course:CanvasCourse, _ item:WorkItem) -> some View {
+        if item.locked_for_user != true {
+            let grade = CourseGrade(course.info,item)
+            Section("Grade") {
+                if let change {
+                    HStack {
+                        Text("Canvas update")
+                        Spacer()
+                        Text(verbatim:change.summary).bold().foregroundStyle(Color.cyan)
+                    }
+                }
+                if let grade {
+                    HStack {
+                        GradeBadge(grade:grade).font(.title2)
+                        Spacer()
+                        Text(grade.score.formatted() + " / " + GradeNumber.text(grade.points)).monospacedDigit()
+                    }
+                } else if let posted = item.postedGrade {
+                    LabeledContent("Posted grade",value:posted)
+                } else if let points = item.points_possible {
+                    LabeledContent("Points possible",value:GradeNumber.text(points))
+                } else { Text("No grade posted").foregroundStyle(.secondary) }
+                if item.adjustment != nil {
+                    Label(item.adjustment == .ignored ? "Ignored for grading" : "Changed locally",
+                          systemImage:"pencil.circle").foregroundStyle(.orange)
+                } else if item.omit_from_final_grade == true {
+                    Text("Excluded from the final grade in Canvas").foregroundStyle(.secondary)
+                }
+                if let local = data.localWork?[itemID], local.course == courseID {
+                    Button("Edit local assignment",systemImage:"pencil") { original = data; draft = local }
+                } else if item.adjustment != nil || (item.omit_from_final_grade != true && item.submission?.excused != true) {
+                    AssignmentGrading(item:item) { adjustment in
+                        snapshot = try store.setGrade(adjustment,course:courseID,item:item,in:data)
+                    }
+                }
+                if let grade, grade.needsReview {
+                    let done = data.reviewed(grade)
+                    Button(done ? "Undo review" : "Mark reviewed",systemImage:done ? "arrow.uturn.backward" : "checkmark.circle") {
+                        do { snapshot = try store.setReviewed(!done,grade:grade,in:data) }
+                        catch { failed = true }
+                    }
+                }
+            }
+        }
+        if let weights = course.weights {
+            Section("Category") {
+                Picker("Grade category",selection:Binding(get:{ weights.assignments[String(itemID)] ?? "" },set:{ value in
+                    do { snapshot = try store.categorize([itemID:value],course:course,in:data) }
+                    catch { failed = true }
+                })) {
+                    Text("Unassigned").tag("")
+                    ForEach(weights.categories) { category in Text(verbatim:category.name).tag(category.id) }
+                }.pickerStyle(.menu)
+                if item.locked_for_user != true {
+                    SparkCategoryButton(course:course,item:item) { choices in
+                        snapshot = try store.categorize(choices,course:course,in:data)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct AssignmentGrading: View {
     let item: WorkItem
     let apply: (GradeAdjustment?) throws -> Void
@@ -728,8 +898,9 @@ private struct AssignmentGrading: View {
     }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
-            if let original = item.submission?.score {
-                Text("Canvas score · " + original.formatted() + " / " + GradeNumber.text(item.points_possible))
+            if let original = item.postedGrade, item.adjustment != .ignored,
+               item.adjustment != nil || (item.submission?.score != nil && item.submission?.grade != nil) {
+                Text("Canvas grade · " + original)
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             if editing {
@@ -755,7 +926,7 @@ private struct AssignmentGrading: View {
                     Button("Ignore for grading",systemImage:"minus.circle") { save(.ignored) }
                 }
             }
-            Text("Only on this device. Changes stay until you undo them or Canvas changes the score, possible points or grading date.")
+            Text("Changes affect your EmberGuide estimate. Your Canvas grade stays the same.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .buttonStyle(.borderless)
@@ -1020,14 +1191,17 @@ private struct LiveGradeCard: View {
 }
 
 private struct GradeHistoryView: View {
-    let data: SchoolSnapshot
+    @Binding var snapshot: SchoolSnapshot?
     @State private var days = 7
     @State private var search = ""
     var body: some View {
+        if let data = snapshot?.visibleSnapshot { history(data) }
+    }
+    private func history(_ data: SchoolSnapshot) -> some View {
         let now = Date()
         let rows = data.grades.history(at:now,days:days == 0 ? nil : days,query:search)
         let ignored = data.ignoredGrades.history(at:now,days:days == 0 ? nil : days,query:search)
-        List {
+        return List {
             Picker("Grade history",selection:$days) {
                 Text("7 days").tag(7)
                 Text("30 days").tag(30)
@@ -1042,25 +1216,29 @@ private struct GradeHistoryView: View {
                 Section {
                     ForEach(rows) { grade in
                         let tint = Color.gradeAccent(GradeScale.letter(grade.percent))
-                        VStack(alignment:.leading,spacing:7) {
-                            Text(verbatim:CourseIcon.symbol(grade.course.name) + " " + grade.course.name)
-                                .font(.caption.bold()).foregroundStyle(Color.lavender)
-                            Text(verbatim:grade.item.name).font(.headline)
-                            GradeCategoryLabel(weights:data.courses.first(where:{ $0.id == grade.course.id })?.weights,itemID:grade.item.id)
-                            if grade.item.adjustment != nil { Text("Changed locally").font(.caption.bold()).foregroundStyle(.orange) }
-                            HStack {
-                                GradeBadge(grade:grade).font(.title3)
-                                Text(GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
-                                    .font(.subheadline)
-                            }
-                            Text(grade.graded?.formatted(date:.abbreviated,time:.shortened) ?? "No grading date")
-                                .font(.caption).foregroundStyle(Color.muted)
-                            if grade.needsReview {
-                                let done = data.reviewed(grade)
-                                Label(done ? "Reviewed" : "Needs review",systemImage:done ? "checkmark.circle" : "exclamationmark.circle")
-                                    .font(.caption.bold()).foregroundStyle(done ? Color.mint : Color.orange)
-                            }
-                        }.padding(.vertical,5).listRowBackground(tint.opacity(0.1))
+                        NavigationLink {
+                            AssignmentDetail(snapshot:$snapshot,courseID:grade.course.id,itemID:grade.item.id)
+                        } label: {
+                            VStack(alignment:.leading,spacing:7) {
+                                Text(verbatim:CourseIcon.symbol(grade.course.name) + " " + grade.course.name)
+                                    .font(.caption.bold()).foregroundStyle(Color.lavender)
+                                Text(verbatim:grade.item.name).font(.headline)
+                                GradeCategoryLabel(weights:data.courses.first(where:{ $0.id == grade.course.id })?.weights,itemID:grade.item.id)
+                                if grade.item.adjustment != nil { Text("Changed locally").font(.caption.bold()).foregroundStyle(.orange) }
+                                HStack {
+                                    GradeBadge(grade:grade).font(.title3)
+                                    Text(GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
+                                        .font(.subheadline)
+                                }
+                                Text(grade.graded?.formatted(date:.abbreviated,time:.shortened) ?? "No grading date")
+                                    .font(.caption).foregroundStyle(Color.muted)
+                                if grade.needsReview {
+                                    let done = data.reviewed(grade)
+                                    Label(done ? "Reviewed" : "Needs review",systemImage:done ? "checkmark.circle" : "exclamationmark.circle")
+                                        .font(.caption.bold()).foregroundStyle(done ? Color.mint : Color.orange)
+                                }
+                            }.padding(.vertical,5)
+                        }.listRowBackground(tint.opacity(0.1))
                     }
                 } header: {
                     Text(rows.count == 1 ? "1 grade" : "\(rows.count) grades")
@@ -1071,12 +1249,16 @@ private struct GradeHistoryView: View {
             if !ignored.isEmpty {
                 Section("Ignored for grading") {
                     ForEach(ignored) { grade in
-                        VStack(alignment:.leading,spacing:6) {
-                            Text(verbatim:grade.course.name).font(.caption.bold())
-                            Text(verbatim:grade.item.name).font(.headline)
-                            GradeCategoryLabel(weights:data.courses.first(where:{ $0.id == grade.course.id })?.weights,itemID:grade.item.id)
-                            Label("Canvas · " + grade.label,systemImage:"minus.circle").font(.subheadline)
-                        }.foregroundStyle(Color.muted).padding(.vertical,5)
+                        NavigationLink {
+                            AssignmentDetail(snapshot:$snapshot,courseID:grade.course.id,itemID:grade.item.id)
+                        } label: {
+                            VStack(alignment:.leading,spacing:6) {
+                                Text(verbatim:grade.course.name).font(.caption.bold())
+                                Text(verbatim:grade.item.name).font(.headline)
+                                GradeCategoryLabel(weights:data.courses.first(where:{ $0.id == grade.course.id })?.weights,itemID:grade.item.id)
+                                Label("Canvas · " + grade.label,systemImage:"minus.circle").font(.subheadline)
+                            }.foregroundStyle(Color.muted).padding(.vertical,5)
+                        }
                     }
                 }
             }
@@ -1902,7 +2084,7 @@ private struct LocalWorkEditor:View {
                     DatePicker("Due",selection:$draft.due)
                     Toggle("Completed",isOn:$draft.completed).disabled(!score.isEmpty)
                 } footer: {
-                    Text("Saved only in EmberGuide. Scored work counts as completed and updates your local estimate. For weighted grades, expand the assignment to choose a category.")
+                    Text("Saved only in EmberGuide. Scored work counts as completed and updates your local estimate. For weighted grades, open the assignment to choose a category.")
                 }
                 Section("Grade") {
                     LabeledContent("Points possible") {
@@ -2467,12 +2649,9 @@ private struct DailyBrief<Row: View>: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(report.grades) { grade in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: grade.item.name)
-                            .foregroundStyle(.primary)
-                        Text(verbatim: "\(grade.course.name) — \(grade.label)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(verbatim:grade.course.name).font(.caption).foregroundStyle(.secondary)
+                        assignment(grade.item,grade.course.id)
                     }
                 }
             }
@@ -2496,13 +2675,11 @@ private struct PersonalDashboard: View {
         recovery = result.1
     }
     @State private var localClassesOpen = false
-    @State private var dailyDraft:LocalAssignment?
     @State private var localDraft:LocalAssignment?
     @State private var editingSnapshot:SchoolSnapshot?
     private func editLocal(_ item:LocalAssignment) {
         editingSnapshot = savedSnapshot
-        if reportOpen == .daily { dailyDraft = item }
-        else { localDraft = item }
+        localDraft = item
     }
     private func localEditor(_ draft:LocalAssignment) -> some View {
         LocalWorkEditor(draft:draft,points:String(draft.points),
@@ -2561,40 +2738,44 @@ private struct PersonalDashboard: View {
         spark = false
         inboxOpen = false
         updatesOpen = false
+        gradeTarget = nil
         reportOpen = presenter.weekly ? .weekly : .daily
     }
     @State private var updatesOpen = false
-    @State private var highlight:UUID?
+    @State private var gradeTarget:GradeUpdate?
     @ViewBuilder private var updatesSheet:some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                List {
-                    if let snapshot {
-                        ForEach(snapshot.gradeUpdates ?? []) { change in
-                            if let course = snapshot.courses.first(where:{$0.id == change.course}),
-                               let item = course.items.first(where:{$0.id == change.assignment && $0.locked_for_user != true}) {
-                                Section {
-                                    Text(verbatim:change.summary).font(.title3.bold()).foregroundStyle(Color.cyan)
-                                    assignment(item,course.id)
-                                    Text("Detected " + change.detected.formatted()).font(.caption).foregroundStyle(.secondary)
-                                } header: { Text(course.info.name) }
-                                .id(change.id)
-                            }
+            List {
+                if let snapshot {
+                    ForEach(snapshot.gradeUpdates ?? []) { change in
+                        if let course = snapshot.courses.first(where:{$0.id == change.course}),
+                           let item = course.items.first(where:{$0.id == change.assignment && $0.locked_for_user != true}) {
+                            Section {
+                                Text(verbatim:change.summary).font(.title3.bold()).foregroundStyle(Color.cyan)
+                                assignment(item,course.id)
+                                Text("Detected " + change.detected.formatted()).font(.caption).foregroundStyle(.secondary)
+                            } header: { Text(course.info.name) }
                         }
                     }
-                    Text("Up to 50 recent Canvas updates. Local edits are excluded. Expand an assignment to see its current grade.").font(.footnote)
                 }
-                .task(id:highlight) { if let highlight { proxy.scrollTo(highlight,anchor:.top) } }
+                Text("Up to 50 recent Canvas updates. Local edits are excluded. Open an assignment to see its current grade.").font(.footnote)
             }
             .navigationTitle("Grade changes")
             .toolbar { Button("Done") { updatesOpen = false } }
         }
     }
-    private func routeFeedback() {
+    private func routeUpdate() {
         guard let target = presenter.target, ready else { return }
         presenter.target = nil
-        guard let login = try? store.vault.load(), let recent = try? store.restore(login),
-              (recent.messages?.contains(where:{$0.id == target}) == true || recent.gradeUpdates?.contains(where:{$0.id == target}) == true) else { feedbackError = true; return }
+        guard let login = try? store.vault.load(), let recent = try? store.restore(login) else {
+            feedbackError = true
+            return
+        }
+        let change = recent.gradeUpdates?.first(where: { $0.id == target })
+        guard change != nil || recent.messages?.contains(where: { $0.id == target }) == true else {
+            feedbackError = true
+            return
+        }
         savedSnapshot = recent
         spark = false
         editingClasses = false
@@ -2602,13 +2783,13 @@ private struct PersonalDashboard: View {
         pointsOpen = false
         localClassesOpen = false
         localDraft = nil
-        if recent.gradeUpdates?.contains(where:{$0.id == target}) == true {
+        updatesOpen = false
+        if let change {
             inboxOpen = false
-            highlight = target
-            updatesOpen = true
+            gradeTarget = change
             return
         }
-        updatesOpen = false
+        gradeTarget = nil
         feedbackPath = [target]
         inboxOpen = true
     }
@@ -2835,14 +3016,19 @@ private struct PersonalDashboard: View {
                     if kind == .weekly { WeeklyBrief(report:WeeklyReport(data)) }
                     else {
                         DailyBrief(report:DailyReport(data),assignment:assignment)
-                            .sheet(item:$dailyDraft,onDismiss:{ editingSnapshot = nil },content:localEditor)
                     }
                 }
             }
             .onChange(of:presenter.openDaily) { _,_ in routeDaily() }
             .sheet(isPresented:$updatesOpen) { updatesSheet }
+            .sheet(item:$gradeTarget) { change in
+                NavigationStack {
+                    AssignmentDetail(snapshot:$savedSnapshot,courseID:change.course,itemID:change.assignment,change:change)
+                        .toolbar { Button("Done") { gradeTarget = nil } }
+                }
+            }
             .sheet(isPresented:$inboxOpen) { feedbackSheet }
-            .onChange(of:presenter.target) { _,_ in routeFeedback() }
+            .onChange(of:presenter.target) { _,_ in routeUpdate() }
             .alert("This update is no longer available",isPresented:$feedbackError) { Button("OK",role:.cancel) {} }
             .sheet(isPresented:$spark) {
                 if let snapshot {
@@ -2871,7 +3057,7 @@ private struct PersonalDashboard: View {
         .onAppear {
             guard !ready else { return }
             ready = true
-            defer { routeFeedback(); routeDaily() }
+            defer { routeUpdate(); routeDaily() }
             do {
                 if let login = try store.vault.load() {
                     saved = true; school = login.origin
@@ -3286,13 +3472,12 @@ private struct PersonalDashboard: View {
         let grades = data.grades
         if let updates = data.gradeUpdates, !updates.isEmpty {
             Button("Grade changes",systemImage:"arrow.left.arrow.right") {
-                highlight = nil
                 updatesOpen = true
             }
         }
         let recent = grades.history(at:now,days:7) + data.ignoredGrades.history(at:now,days:7)
         NavigationLink {
-            GradeHistoryView(data:data)
+            GradeHistoryView(snapshot:$savedSnapshot)
         } label: {
             HStack(spacing:10) {
                 Image(systemName:"clock.arrow.circlepath").foregroundStyle(Color.lavender)
@@ -3399,7 +3584,9 @@ private struct PersonalDashboard: View {
         let done = data.reviewed(grade)
         return VStack(alignment:.leading,spacing:7) {
             Text(verbatim:grade.course.name).font(.caption.bold()).foregroundStyle(Color.lavender)
-            Text(verbatim:grade.item.name).font(.headline)
+            NavigationLink {
+                AssignmentDetail(snapshot:$savedSnapshot,courseID:grade.course.id,itemID:grade.item.id)
+            } label: { Text(verbatim:grade.item.name).font(.headline) }
             GradeCategoryLabel(weights:data.courses.first(where:{ $0.id == grade.course.id })?.weights,itemID:grade.item.id)
             if grade.item.adjustment != nil { Text("Changed locally").font(.caption.bold()).foregroundStyle(.orange) }
             HStack {
@@ -3481,47 +3668,11 @@ private struct PersonalDashboard: View {
     private func assignment(_ source: WorkItem, _ course:Int) -> some View {
         let subject = savedSnapshot?.courses.first(where:{ $0.id == course })
         let row = subject?.items.first(where:{ $0.id == source.id }) ?? source
-        return DisclosureGroup {
-            VStack(alignment:.leading, spacing:8) {
-                if let points = row.points_possible {
-                    Text("Points possible · " + GradeNumber.text(points)).font(.subheadline)
-                }
-                if let data = savedSnapshot, let subject,
-                   let weights = subject.weights {
-                    Picker("Grade category",selection:Binding(get:{ weights.assignments[String(row.id)] ?? "" },set:{ value in
-                        do { savedSnapshot = try store.categorize([row.id:value],course:subject,in:data) }
-                        catch { categoryError = true }
-                    })) {
-                        Text("Unassigned").tag("")
-                        ForEach(weights.categories) { category in Text(verbatim:category.name).tag(category.id) }
-                    }.pickerStyle(.menu)
-                    if row.locked_for_user != true {
-                        SparkCategoryButton(course:subject,item:row) { choices in
-                            savedSnapshot = try store.categorize(choices,course:subject,in:data)
-                        }
-                    }
-                }
-                if let local = savedSnapshot?.localWork?[row.id], local.course == course {
-                    Button("Edit local assignment",systemImage:"pencil") { editLocal(local) }.buttonStyle(.bordered)
-                } else if row.adjustment != nil || (row.omit_from_final_grade != true && row.submission?.excused != true) {
-                    AssignmentGrading(item:row) { change in
-                        guard let current = savedSnapshot else { throw SyncIssue.changed }
-                        savedSnapshot = try store.setGrade(change,course:course,item:row,in:current)
-                    }.disabled(job != nil)
-                    Divider()
-                }
-                if row.id < 0 {
-                    Text("Saved on this device only").foregroundStyle(Color.muted)
-                } else if row.locked_for_user == true {
-                    Label("Locked in Canvas", systemImage:"lock.fill").foregroundStyle(Color.muted)
-                } else {
-                    Text("Instructions").font(.headline)
-                    SavedInstructions(text:row.instructions ?? "")
-                }
-            }.frame(maxWidth:.infinity, alignment:.leading).padding(.vertical,8)
+        return NavigationLink {
+            AssignmentDetail(snapshot:$savedSnapshot,courseID:course,itemID:row.id)
         } label: {
             assignmentLabel(row,subject:subject)
-        }.accessibilityHint("Show or hide assignment details")
+        }.accessibilityHint("Open assignment details")
     }
 
     private func assignmentLabel(_ row: WorkItem,subject:CanvasCourse?) -> some View {

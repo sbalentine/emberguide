@@ -1067,6 +1067,11 @@ final class DirectTransport: NSObject, CanvasTransport, URLSessionTaskDelegate {
 struct CanvasAPI {
     let login: Login
     let transport: CanvasTransport
+    static func assignmentURL(origin:String, course:Int, item:Int) -> URL? {
+        guard course > 0, item > 0, let school = try? school(origin) else { return nil }
+        return URL(string:"\(school)/courses/\(course)/assignments/\(item)")
+    }
+
     static func school(_ input: String) throws -> String {
         guard let c = URLComponents(string:input.trimmingCharacters(in:.whitespacesAndNewlines)),
               c.scheme?.lowercased() == "https", let host = c.host?.lowercased(), host.count <= 253, host.contains("."),

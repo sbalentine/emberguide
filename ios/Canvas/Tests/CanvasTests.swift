@@ -1269,3 +1269,17 @@ extension CanvasTests {
         XCTAssertNil(try store.setAutomaticCategories(false,in:reloaded).automaticCategories)
     }
 }
+
+extension CanvasTests {
+    func testAssignmentSourceUsesOnlySchoolAndCanvasIDs() {
+        let origin = "https://School.example.edu:8443/"
+        XCTAssertEqual(CanvasAPI.assignmentURL(origin:origin,course:8,item:17)?.absoluteString,
+                       "https://school.example.edu:8443/courses/8/assignments/17")
+        XCTAssertNil(CanvasAPI.assignmentURL(origin:origin,course:-8,item:17))
+        XCTAssertNil(CanvasAPI.assignmentURL(origin:origin,course:8,item:-17))
+        for invalid in ["http://school.example.edu","https://user@school.example.edu",
+                        "https://school.example.edu?token=secret","https://school.example.edu/path"] {
+            XCTAssertNil(CanvasAPI.assignmentURL(origin:invalid,course:8,item:17))
+        }
+    }
+}
