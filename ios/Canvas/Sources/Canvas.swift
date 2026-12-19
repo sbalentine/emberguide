@@ -1496,17 +1496,7 @@ struct PersonalStore {
         let current = latest.courses[c].items[i]
         guard LocalGrade(item,change:.ignored).matches(current),
               current.adjustment == item.adjustment else { throw SyncIssue.changed }
-        var saved = latest.localGrades ?? [:]
-        let key = "\(course):\(item.id)"
-        var normalized = change
-        if case .score(let value) = change {
-            guard current.canAdjust, value.isFinite, (0...99999).contains(value) else { throw SyncIssue.malformed }
-            let rounded = (value * 100).rounded() / 100
-            normalized = current.submission?.score == rounded ? nil : .score(rounded)
-        }
-        saved[key] = normalized.map { LocalGrade(current,change:$0) }
-        latest.localGrades = saved.isEmpty ? nil : saved
-        latest.courses[c].items[i].adjustment = normalized
+        try latest.applyAdjustment(change,courseIndex:c,itemIndex:i)
         latest.recordActivity(from:previous,login:login,courseID:course,source:undoOf == nil ? .manual : .undo,reason:reason,undoOf:undoOf)
         try JSONEncoder().encode(latest).write(to:file(login),options:protection(login))
         return latest

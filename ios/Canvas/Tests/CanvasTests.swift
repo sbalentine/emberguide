@@ -1475,3 +1475,103 @@ extension CanvasTests {
         XCTAssertEqual(GradeAuthor.clean("  Test\n  user "),"Test user")
     }
 }
+
+extension CanvasTests {
+    @MainActor private func batchFixture() async throws -> SchoolSnapshot {
+        stub.responses = [profile,(200,#"[{"id":8,"name":"Math","enrollments":[{"type":"student"}]},{"id":9,"name":"Drama","enrollments":[{"type":"student"}]}]"#,nil),
+            (200,#"""
+            [{"id":1,"name":"Lab","points_possible":20,"submission":{"score":12}},
+             {"id":2,"name":"Quiz","points_possible":10,"due_at":"2026-10-02T12:00:00Z","submission":{"score":0,"missing":true}},
+             {"id":3,"name":"Quiz","points_possible":10,"due_at":"2026-12-02T12:00:00Z","submission":{"score":0,"missing":true}},
+             {"id":4,"name":"Excused","points_possible":10,"submission":{"excused":true,"missing":true}},
+             {"id":5,"name":"Bonus","points_possible":0,"submission":{"score":2}}]
+            """#,nil),
+            (200,#"[{"id":1,"name":"Final","points_possible":50,"locked_for_user":true,"submission":{"score":40}}]"#,nil)]
+        return try await store.sync(api.login,replacing:true)
+    }
+
+    @MainActor func testBatchParsingMatchingAndMissingRules() async throws {
+        var data = try await batchFixture()
+        func rows(_ line: String) throws -> [GradeProposal] {
+            try XCTUnwrap(GradeRequest.structured(line)).resolve(in:data,line:line)
+        }
+        XCTAssertEqual(try rows("Math\tLab\t92%").first?.edit?.adjustment,.score(18.4))
+        XCTAssertEqual(try rows("math | lab | 17 / 20").first?.edit?.adjustment,.score(17))
+        XCTAssertEqual(try rows("Drama | Final | full").first?.edit?.adjustment,.score(50))
+        XCTAssertEqual(try rows("Math | All missing | ignore").compactMap { $0.edit?.item },[2,3])
+        XCTAssertEqual(try rows("Math | All missing before 2026-11-01 | ignore").compactMap { $0.edit?.item },[2])
+        XCTAssertNil(try rows("Math | All missing before 2026-02-30 | ignore").first?.edit)
+        XCTAssertNil(try rows("Math | All missing | full").first?.edit)
+        XCTAssertNil(try rows("Math | Excused | ignore").first?.edit)
+        XCTAssertNil(try rows("Math | Bonus | full").first?.edit)
+        XCTAssertNil(try rows("Math | Lab | 12").first?.edit)
+        for bad in ["NaN","-1","17/10","2/3/4","999999","100% extra","1e4"] {
+            XCTAssertNil(try rows("Math | Lab | " + bad).first?.edit)
+        }
+        var ambiguous = try XCTUnwrap(rows("Math | Quiz | full").first)
+        XCTAssertFalse(ambiguous.selected)
+        XCTAssertNil(ambiguous.edit)
+        ambiguous.choice = 1
+        XCTAssertEqual(ambiguous.edit?.item,3)
+        XCTAssertNil(try rows("Mat | Lab | 9").first?.edit)
+        let inferred = GradeRequest(course:"Drama",assignment:"Final",value:"90%",inferred:true)
+        XCTAssertFalse(try XCTUnwrap(inferred.resolve(in:data,line:"For Drama, change Final to 90%.").first).selected)
+        let incorrect = GradeRequest(course:"Drama",assignment:"Final",value:"90",inferred:true)
+        XCTAssertNil(incorrect.resolve(in:data,line:"For Drama, change Final to 90%.").first?.edit)
+        XCTAssertEqual(inferred.resolve(in:data,line:"For Drama, change Final to 90%.").first?.edit?.adjustment,.score(45))
+        let guessed = GradeRequest(course:"Math",assignment:"all missing before 2026-11-01",value:"ignore",inferred:true)
+        XCTAssertNil(guessed.resolve(in:data,line:"In Math ignore all missing before November 1").first?.edit)
+        data.hiddenIDs = [9]
+        XCTAssertNil(try rows("Drama | Final | 45").first?.edit)
+    }
+
+    @MainActor func testGradeBatchProjectionAtomicCommitAndUndo() async throws {
+        let initial = try await batchFixture()
+        let plan = CourseWeights(categories:[.init(id:"a",name:"Labs",percent:"100")],
+                                 assignments:["1":"a","2":"a","3":"a","5":"a"])
+        let weighted = try store.saveWeights(plan,course:8,in:initial)
+        let original = try store.setGrade(.score(15),course:8,item:weighted.courses[0].items[0],in:weighted)
+        let edits = [BatchGradeEdit(course:8,item:1,adjustment:.score(18)),.init(course:8,item:2,adjustment:.ignored),
+                     .init(course:9,item:1,adjustment:.score(46))]
+        let projected = try original.projectedBatch(edits)
+        XCTAssertEqual(projected.courses[0].homeGrade(for:7)?.score,66.7)
+        XCTAssertEqual(projected.courses[1].homeGrade(for:7)?.label,"92%")
+        let login = try XCTUnwrap(vault.login)
+        XCTAssertEqual(try store.restore(login).activity,original.activity)
+        XCTAssertThrowsError(try store.saveGradeBatch(edits + [edits[0]],in:original))
+        XCTAssertThrowsError(try store.saveGradeBatch(edits + [.init(course:8,item:4,adjustment:.ignored)],in:original))
+        XCTAssertThrowsError(try store.saveGradeBatch(edits + [.init(course:8,item:3,adjustment:.score(-1))],in:original))
+        XCTAssertEqual(try store.restore(login).activity,original.activity)
+        let saved = try store.saveGradeBatch(edits,in:original,reason:"Makeup")
+        let batch = try XCTUnwrap(saved.activity?.last?.batchID)
+        XCTAssertEqual(saved.undoableBatch(batch)?.count,3)
+        XCTAssertEqual(saved.activity?.last?.reason,"Makeup")
+        XCTAssertEqual(saved.courses[0].homeGrade(for:7)?.score,66.7)
+        var partial = saved
+        partial.activity?.removeLast()
+        XCTAssertNil(partial.undoableBatch(batch))
+        let restored = try store.saveGradeBatch([],in:saved,undo:batch)
+        XCTAssertNil(restored.undoableBatch(batch))
+        XCTAssertEqual(restored.courses[0].items[0].adjustment,.score(15))
+        XCTAssertNil(restored.courses[0].items[1].adjustment)
+        XCTAssertNil(restored.courses[1].items[0].adjustment)
+        XCTAssertEqual(restored.activity?.suffix(3).compactMap(\.undoOf).count,3)
+        XCTAssertThrowsError(try store.saveGradeBatch([],in:saved,undo:batch))
+        XCTAssertThrowsError(try store.saveGradeBatch(edits,in:original))
+    }
+
+    @MainActor func testBatchConflictProtectsOtherGrades() async throws {
+        let data = try await batchFixture()
+        let edits = [BatchGradeEdit(course:8,item:1,adjustment:.score(18)),.init(course:9,item:1,adjustment:.ignored)]
+        let changed = try store.saveWeights(.init(),course:9,in:data)
+        XCTAssertThrowsError(try store.saveGradeBatch(edits,in:data))
+        let applied = try store.saveGradeBatch(edits,in:changed)
+        let batch = try XCTUnwrap(applied.activity?.last?.batchID)
+        let newer = try store.setGrade(.score(17),course:8,item:applied.courses[0].items[0],in:applied)
+        XCTAssertNil(newer.undoableBatch(batch))
+        XCTAssertThrowsError(try store.saveGradeBatch([],in:applied,undo:batch))
+        let disk = try store.restore(XCTUnwrap(vault.login))
+        XCTAssertEqual(disk.courses[0].items[0].adjustment,.score(17))
+        XCTAssertEqual(disk.courses[1].items[0].adjustment,.ignored)
+    }
+}

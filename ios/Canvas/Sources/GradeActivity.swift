@@ -81,6 +81,8 @@ struct GradeActivity: Codable, Identifiable, Equatable {
     let change: Change
     var reason: String?
     var undoOf: UUID?
+    var batchID: UUID?
+    var batchCount: Int?
 
     func canUndo(in snapshot: SchoolSnapshot) -> Bool {
         guard source != .canvas, source != .undo, let assignment,

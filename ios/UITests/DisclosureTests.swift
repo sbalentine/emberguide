@@ -800,3 +800,33 @@ extension DisclosureTests {
         XCTAssertTrue(app.buttons["Restore…"].exists)
     }
 }
+
+extension DisclosureTests {
+    func testSparkGradeBatch() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launchArguments = ["gradeBadges"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Spark"].waitForExistence(timeout:12))
+        app.buttons["Spark"].tap()
+        app.buttons["Bulk grade editor"].firstMatch.tap()
+        let input = app.textViews["Grade instructions"]
+        guard input.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        input.tap()
+        input.typeText("Science | Lab report | ignore\nScience | Reading notes | 90%")
+        app.buttons["Review changes"].tap()
+        let apply = app.buttons["Apply 2 changes"]
+        guard apply.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        if !apply.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["93.33% → 90%"].exists)
+        apply.tap()
+        app.buttons["Apply selected changes"].tap()
+        let undo = app.buttons["Undo batch (2)"]
+        guard undo.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
+        undo.tap()
+        app.buttons["Undo entire batch"].tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout:5))
+        app.buttons["batchActivity"].tap()
+        XCTAssertTrue(app.staticTexts["9/10 (adjusted) → 8/10"].waitForExistence(timeout:5))
+    }
+}

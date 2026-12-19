@@ -14,6 +14,7 @@
 		FE110B3CCB437C98FD86F7CA /* SparkTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */; };
 		FD110B3CCB437C98FD86F7CA /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD1859D64FB9CC357D2A5DAE /* Workspace.swift */; };
 		EFF10B3CCB437C98FD86F7CA /* GradeActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFF859D64FB9CC357D2A5DAE /* GradeActivity.swift */; };
+		B5610B3CCB437C98FD86F7CA /* GradeBatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B56859D64FB9CC357D2A5DAE /* GradeBatch.swift */; };
 		FC110B3CCB437C98FD86F7CA /* FamilySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */; };
 		FB110B3CCB437C98FD86F7CA /* PrivateBackups.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1859D64FB9CC357D2A5DAE /* PrivateBackups.swift */; };
 		A485B52449283B282043F13A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C34DFEE986C2F8F27510E12E /* Foundation.framework */; };
@@ -41,6 +42,7 @@
 		FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/SparkTools.swift; sourceTree = "<group>"; };
 		FD1859D64FB9CC357D2A5DAE /* Workspace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/Workspace.swift; sourceTree = "<group>"; };
 		EFF859D64FB9CC357D2A5DAE /* GradeActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/GradeActivity.swift; sourceTree = "<group>"; };
+		B56859D64FB9CC357D2A5DAE /* GradeBatch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/GradeBatch.swift; sourceTree = "<group>"; };
 		FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FamilySync.swift; sourceTree = "<group>"; };
 		FB1859D64FB9CC357D2A5DAE /* PrivateBackups.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Canvas/Sources/PrivateBackups.swift; sourceTree = "<group>"; };
 		A74297C68D3149289062F1BB /* DisclosureTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DisclosureTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -87,6 +89,7 @@
 				FE1859D64FB9CC357D2A5DAE /* SparkTools.swift */,
 				FD1859D64FB9CC357D2A5DAE /* Workspace.swift */,
 				EFF859D64FB9CC357D2A5DAE /* GradeActivity.swift */,
+				B56859D64FB9CC357D2A5DAE /* GradeBatch.swift */,
 				FC1859D64FB9CC357D2A5DAE /* FamilySync.swift */,
 				FB1859D64FB9CC357D2A5DAE /* PrivateBackups.swift */,
 				21B7B411D4E5CCC671FA7321 /* Assets.xcassets */,
@@ -223,6 +226,7 @@
 				FE110B3CCB437C98FD86F7CA /* SparkTools.swift in Sources */,
 				FD110B3CCB437C98FD86F7CA /* Workspace.swift in Sources */,
 				EFF10B3CCB437C98FD86F7CA /* GradeActivity.swift in Sources */,
+				B5610B3CCB437C98FD86F7CA /* GradeBatch.swift in Sources */,
 				FC110B3CCB437C98FD86F7CA /* FamilySync.swift in Sources */,
 				FB110B3CCB437C98FD86F7CA /* PrivateBackups.swift in Sources */,
 			);

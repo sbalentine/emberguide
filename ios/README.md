@@ -36,3 +36,23 @@ Run `python3 UITests/run.py "iPhone Duo"` from this directory for simulator work
 ## Try My To-Dos
 
 Add a note with a title and due date, optionally choosing a course and adding details. Use the pencil to edit it. Tap the circle to complete it, then expand Completed and tap its checkmark to reopen it. Changes persist in the app’s local demo preferences. Relative dates use the snapshot date in Pacific time.
+
+## Try Spark’s bulk grade editor
+
+Open **Spark → Bulk grade editor** or use the shortcut below **Grade activity**. Paste one instruction per line, repeating the class on each line. On devices with Apple Intelligence available, try “For Drama, change Shakespeare Quiz to 18/20 and give full credit for Costume Worksheet.” Spark suggests edits on device. Check the proposals against the original line and turn on each suggestion you want.
+
+The three-column format works offline with or without Apple Intelligence. Use pipes or paste three tab-separated columns from a spreadsheet.
+
+```text
+Drama | Shakespeare Quiz | 18/20
+Drama | Costume Worksheet | full
+English | Research Paper | 92%
+English | Reading Log | restore
+Math | All missing before 2026-11-01 | ignore
+```
+
+Use visible Canvas assignments, including locked work. Use the regular assignment editor for locally created work. A bare number means earned points. Fractions must match the points possible. Percentages are converted to points and rounded to two decimal places. Restore removes a local override or ignored status. All missing uses Canvas’s missing flag. The optional cutoff excludes undated work and work due on or after local midnight on the specified date.
+
+**Review changes** preselects exact matches from structured input. Resolve similar titles with the assignment picker, edit scores, and deselect unwanted changes. A duplicate target blocks saving until only one is selected. Check every class estimate, then confirm **Apply selected changes**. The pasted text is transient. Approved changes and the optional reason appear in Grade activity and sync with family when enabled. Canvas stays unchanged.
+
+**Undo batch** restores previous adjustments in one local save. Each family device receives individual changes, so wait for sync before undoing. A partial or superseded batch cannot be reversed as a group. Individual eligible changes can still be undone from history.
