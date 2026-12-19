@@ -39,7 +39,7 @@ struct SparkMath {
     }
     func projected(_ item:WorkItem, score:Double?) -> Double? {
         guard item.canAdjust,let key = key(item),
-              (weights[key] ?? 0) > 0,let points = item.points_possible,points.isFinite,
+              (weights[key] ?? 0) > 0,let points = item.effectivePossible,points > 0,points.isFinite,
               item.adjustment != .ignored else { return nil }
         var values = totals
         if let prior = scores[item.id] {
@@ -55,11 +55,11 @@ struct SparkMath {
     func impact(_ item:WorkItem) -> Double? {
         guard let current = percent() else { return nil }
         if scores[item.id] != nil { return projected(item,score:nil).map { current - $0 } }
-        return projected(item,score:item.points_possible).map { $0 - current }
+        return projected(item,score:item.effectivePossible).map { $0 - current }
     }
     enum Goal:Equatable { case unavailable, impossible, points(Double) }
     func required(_ item:WorkItem,target:Double) -> Goal {
-        guard (0...100).contains(target),let points = item.points_possible,
+        guard (0...100).contains(target),let points = item.effectivePossible,
               let low = projected(item,score:0),let high = projected(item,score:points) else { return .unavailable }
         if low >= target { return .points(0) }
         guard high >= target,high > low else { return .impossible }
@@ -374,7 +374,7 @@ extension SparkLibrary {
             for i in result.records.indices where result.records[i].courseID == course.id {
                 let row = result.records[i]
                 guard let id = row.assignment,ids.isEmpty ? row.pending : ids.contains(id),
-                      let item = course.items.first(where:{ $0.id == id }),let possible = item.points_possible else { continue }
+                      let item = course.items.first(where:{ $0.id == id }),let possible = item.effectivePossible else { continue }
                 let description:String
                 switch math.required(item,target:target) {
                 case .points(let value): description = "need \(value.formatted()) of \(possible.formatted()) points"

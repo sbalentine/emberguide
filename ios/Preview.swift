@@ -787,7 +787,7 @@ private struct SparkBatchEditor: View {
             }
             Text("Drama | Shakespeare Quiz | 18/20\nEnglish | Essay | 92%\nMath | All missing before 2026-11-01 | ignore")
                 .font(.callout.monospaced()).textSelection(.enabled)
-            Text("Use one row per change. Enter points, a fraction, a percentage, full, ignore or restore. Missing rules use the local due date and Canvas’s missing flag. Use the full year.")
+            Text("Use one row per change. A fraction like 18/25 sets both earned and possible points. Enter just 18 to keep the current total. You can also use a percentage, full, ignore or restore. Missing rules use the local due date and Canvas’s missing flag. Use the full year.")
         }
     }
 
@@ -1159,14 +1159,14 @@ private struct AssignmentDetail: View {
                 HStack {
                     GradeBadge(grade:grade).font(.title2)
                     Spacer()
-                    Text(grade.score.formatted() + " / " + GradeNumber.text(grade.points)).monospacedDigit()
+                    Text(grade.score.formatted() + " / " + grade.points.formatted()).monospacedDigit()
                 }
             } else if let bonus = GradeContribution(item) {
                 LabeledContent("Extra credit",value:bonus.score.formatted() + " pts")
             } else if let posted = item.postedGrade {
                 LabeledContent("Posted grade",value:posted)
-            } else if let points = item.points_possible {
-                LabeledContent("Points possible",value:GradeNumber.text(points))
+            } else if let points = item.effectivePossible {
+                LabeledContent("Points possible",value:points.formatted())
             } else { Text("No grade posted").foregroundStyle(.secondary) }
             if item.adjustment != nil {
                 Label(item.adjustment == .ignored ? "Ignored for grading" : "Changed locally",
@@ -1207,6 +1207,7 @@ private struct AssignmentDetail: View {
 }
 
 private struct AssignmentGrading: View {
+    @State private var possible = ""
     let item: WorkItem
     let apply: (GradeAdjustment?,String) throws -> Void
     @State private var reason = ""
@@ -1214,12 +1215,20 @@ private struct AssignmentGrading: View {
     @State private var editing = false
     @State private var failed = false
 
-    private var parsed: Double? {
-        let raw = points.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
+    private func number(_ input: String) -> Double? {
+        let raw = input.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
         guard raw.allSatisfy({ $0.isNumber || $0 == "." }), let value = Double(raw),
               value.isFinite, (0...99999).contains(value) else { return nil }
         return value
     }
+
+    private var proposed: GradeAdjustment? {
+        let earned = points.isEmpty ? item.effectiveScore : number(points)
+        guard points.isEmpty || earned != nil,
+              let total = possible.isEmpty ? item.effectivePossible : number(possible) else { return nil }
+        return .score(earned, possible: total)
+    }
+
     private func save(_ change:GradeAdjustment?) {
         do {
             try apply(change,reason)
@@ -1237,12 +1246,26 @@ private struct AssignmentGrading: View {
             }
             if editing {
                 HStack {
-                    TextField("Earned points",text:$points).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
-                    Text("/ " + GradeNumber.text(item.points_possible))
+                    VStack(alignment:.leading) {
+                        Text("Earned points").font(.caption)
+                        TextField("Earned points",text:$points,prompt:Text(item.effectiveScore?.formatted() ?? "Ungraded"))
+                            .accessibilityLabel("Earned points").accessibilityIdentifier("Earned points")
+                    }
+                    VStack(alignment:.leading) {
+                        Text("Points possible").font(.caption)
+                        TextField("Points possible",text:$possible,prompt:Text(item.effectivePossible?.formatted() ?? "Required"))
+                            .accessibilityLabel("Points possible").accessibilityIdentifier("Points possible")
+                    }
                 }
-                if !points.isEmpty && parsed == nil { Text("Enter 0 to 99,999 points.").foregroundStyle(.orange) }
+                .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                Text("Leave a field blank to keep its value. Use 0 possible points for extra credit.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if proposed == nil && (!points.isEmpty || !possible.isEmpty) {
+                    Text("Enter 0 to 99,999 points in each field you change. A total is required.").foregroundStyle(.orange)
+                }
                 HStack(spacing:20) {
-                    Button("Save score") { if let parsed { save(.score(parsed)) } }.disabled(parsed == nil)
+                    Button("Save score") { if let proposed { save(proposed) } }
+                        .disabled(proposed == nil || (points.isEmpty && possible.isEmpty))
                     Button("Cancel") { editing = false }
                 }
             } else {
@@ -1250,7 +1273,7 @@ private struct AssignmentGrading: View {
                     Button("Include in grading",systemImage:"plus.circle") { save(nil) }
                 } else {
                     if item.canAdjust {
-                        Button("Change grade",systemImage:"pencil") { points = ""; editing = true }
+                        Button("Change grade",systemImage:"pencil") { points = ""; possible = ""; editing = true }
                     }
                     if case .score = item.adjustment {
                         Button("Restore Canvas grade",systemImage:"arrow.uturn.backward") { save(nil) }
@@ -1338,7 +1361,7 @@ private struct WhatIfGrades: View {
                                 VStack(alignment:.leading) {
                                     Text(verbatim:grade.item.name)
                                     Text(grade.points == 0 ? "Extra credit · " + grade.score.formatted() + " pts" :
-                                         (grade.item.adjustment == nil ? "Actual · " : "Adjusted · ") + GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
+                                         (grade.item.adjustment == nil ? "Actual · " : "Adjusted · ") + grade.score.formatted() + " / " + grade.points.formatted())
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -1555,7 +1578,7 @@ private struct GradeHistoryView: View {
                                 if grade.item.adjustment != nil { Text("Changed locally").font(.caption.bold()).foregroundStyle(.orange) }
                                 HStack {
                                     GradeBadge(grade:grade).font(.title3)
-                                    Text(GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
+                                    Text(grade.score.formatted() + " / " + grade.points.formatted())
                                         .font(.subheadline)
                                 }
                                 Text(grade.graded?.formatted(date:.abbreviated,time:.shortened) ?? "No grading date")
@@ -3933,7 +3956,7 @@ private struct PersonalDashboard: View {
             if grade.item.adjustment != nil { Text("Changed locally").font(.caption.bold()).foregroundStyle(.orange) }
             HStack {
                 GradeBadge(grade:grade).font(.title3)
-                Text(GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
+                Text(grade.score.formatted() + " / " + grade.points.formatted())
                     .foregroundStyle(Color.muted)
             }
             if let date = grade.graded {
@@ -4037,7 +4060,7 @@ private struct PersonalDashboard: View {
                     if let subject, let grade = CourseGrade(subject.info,row) {
                         GradeBadge(grade:grade)
                     }
-                    Text(row.points_possible == 0 ? "Extra credit · " + score.formatted() + " pts" : score.formatted() + (row.points_possible.map { " / " + GradeNumber.text($0) } ?? ""))
+                    Text(row.effectivePossible == 0 ? "Extra credit · " + score.formatted() + " pts" : score.formatted() + (row.effectivePossible.map { " / " + $0.formatted() } ?? ""))
                         .font(.subheadline)
                 }
             } else if row.submission?.missing == true { Text("Missing").font(.caption.bold()).foregroundStyle(.pink).padding(.horizontal,8).padding(.vertical,4).background(.pink.opacity(0.15),in:Capsule()) }
@@ -4257,14 +4280,14 @@ private struct SparkTarget:View {
     @State private var proposed = 80
     var body:some View {
         let math = SparkMath(course)
-        let items = course.newestAssignments.filter { $0.canAdjust && $0.adjustment != .ignored }
+        let items = course.newestAssignments.filter { $0.canAdjust && ($0.effectivePossible ?? 0) > 0 && $0.adjustment != .ignored }
         let selected = items.first(where:{ $0.id == choice }) ?? items.first
         Form {
             if let current = math.percent() {
                 Text("Estimated grade \(current.formatted(.number.precision(.fractionLength(1))))%")
             }
             if math.provisional { Text("Provisional · Uncategorized scores are excluded.").foregroundStyle(.orange) }
-            if let item = selected,let possible = item.points_possible {
+            if let item = selected,let possible = item.effectivePossible {
                 Picker("Assignment",selection:Binding(get:{ item.id },set:{ choice = $0 })) {
                     ForEach(items) { Text(verbatim:$0.name).tag($0.id) }
                 }

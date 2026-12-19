@@ -51,7 +51,7 @@ English | Reading Log | restore
 Math | All missing before 2026-11-01 | ignore
 ```
 
-Use visible Canvas assignments, including locked work. Use the regular assignment editor for locally created work. A bare number means earned points. Fractions must match the points possible. Percentages are converted to points and rounded to two decimal places. Restore removes a local override or ignored status. All missing uses Canvas’s missing flag. The optional cutoff excludes undated work and work due on or after local midnight on the specified date.
+Use visible Canvas assignments, including locked work. Use the regular assignment editor for locally created work. A fraction sets both earned and possible points, even when the total differs from Canvas. Use 5/0 for five extra-credit points. A bare score or percentage keeps the current total. Percentages are converted to points and rounded to two decimal places. Restore clears the local adjustment and returns both values to Canvas grades. All missing uses Canvas’s missing flag. The optional cutoff excludes undated work and work due on or after local midnight on the specified date.
 
 **Review changes** preselects exact matches from structured input. Resolve similar titles with the assignment picker, edit scores, and deselect unwanted changes. A duplicate target blocks saving until only one is selected. Check every class estimate, then confirm **Apply selected changes**. The pasted text is transient. Approved changes and the optional reason appear in Grade activity and sync with family when enabled. Canvas stays unchanged.
 

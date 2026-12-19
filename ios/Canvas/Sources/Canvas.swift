@@ -230,7 +230,7 @@ enum CanvasInstructions {
 
 enum GradeAdjustment: Codable, Equatable {
     case ignored
-    case score(Double)
+    case score(Double?, possible: Double? = nil)
 }
 
 /// Keep the original Canvas values even when a class or assignment temporarily disappears.
@@ -260,12 +260,17 @@ struct WorkItem: Codable, Identifiable {
     var effectiveScore:Double? {
         switch adjustment {
         case .ignored: return nil
-        case .score(let value): return value
+        case .score(let value, _): return value
         case nil: return submission?.score
         }
     }
+    // Keep points_possible unchanged for Canvas refreshes, conflict detection and restore.
+    var effectivePossible: Double? {
+        if case .score(_, let possible?) = adjustment { return possible }
+        return points_possible
+    }
     var canAdjust:Bool {
-        published != false && omit_from_final_grade != true && submission?.excused != true && (points_possible ?? 0) > 0
+        published != false && omit_from_final_grade != true && submission?.excused != true
     }
 
     let locked_for_user: Bool?
@@ -341,7 +346,7 @@ struct GradeContribution: Identifiable {
         guard item.omit_from_final_grade != true, item.published != false,
               item.submission?.excused != true,
               let score = item.effectiveScore, score.isFinite,
-              let points = item.points_possible, points >= 0, points.isFinite,
+              let points = item.effectivePossible, points >= 0, points.isFinite,
               points == 0 || (score / points * 1000).isFinite else { return nil }
         self.item = item
         self.score = score
@@ -1981,7 +1986,7 @@ struct SparkLibrary {
                 if item.id < 0 { facts.append("local assignment") }
                 if item.omit_from_final_grade == true { facts.append("excluded from final grade") }
                 if let value = item.effectiveScore { facts.append("score " + value.formatted()) }
-                if let points = item.points_possible { facts.append("possible " + points.formatted()) }
+                if let points = item.effectivePossible { facts.append("possible " + points.formatted()) }
                 if let score {
                     facts.append(score.label)
                     if let date = score.graded { facts.append("graded " + date.formatted(date:.abbreviated,time:.omitted)) }

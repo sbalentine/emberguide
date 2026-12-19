@@ -547,7 +547,7 @@ extension CanvasTests {
         func apply(_ change:GradeAdjustment?) throws {
             data = try store.setGrade(change,course:8,item:data.courses[0].items[0],in:data)
         }
-        for action in [GradeAdjustment.ignored,.score(9)] {
+        for action in [GradeAdjustment.ignored,.score(9),.score(17.5,possible:20)] {
             try apply(action)
             XCTAssertEqual(data.courses[0].items[0].submission?.score,0)
             XCTAssertEqual(data.courses[0].displayGrade(for:7)?.score,action == .ignored ? 80 : 85)
@@ -1509,7 +1509,7 @@ extension CanvasTests {
         XCTAssertNil(try rows("Math | Excused | ignore").first?.edit)
         XCTAssertNil(try rows("Math | Bonus | full").first?.edit)
         XCTAssertNil(try rows("Math | Lab | 12").first?.edit)
-        for bad in ["NaN","-1","17/10","2/3/4","999999","100% extra","1e4"] {
+        for bad in ["NaN","-1","17/-10","17/100000","17/","2/3/4","999999","100% extra","1e4"] {
             XCTAssertNil(try rows("Math | Lab | " + bad).first?.edit)
         }
         var ambiguous = try XCTUnwrap(rows("Math | Quiz | full").first)
@@ -1577,5 +1577,64 @@ extension CanvasTests {
         let disk = try store.restore(XCTUnwrap(vault.login))
         XCTAssertEqual(disk.courses[0].items[0].adjustment,.score(17))
         XCTAssertEqual(disk.courses[1].items[0].adjustment,.ignored)
+    }
+}
+
+extension CanvasTests {
+    @MainActor func testChangingOnlyPossiblePointsPersistsAndUndoes() async throws {
+        let data = try await batchFixture()
+        let item = data.courses[1].items[0]
+        let saved = try store.setGrade(.score(40,possible:80),course:9,item:item,in:data)
+        let restored = try store.restore(XCTUnwrap(vault.login))
+        let course = restored.courses[1]
+        let final = course.items[0]
+        XCTAssertEqual(final.points_possible,50)
+        XCTAssertEqual(final.effectivePossible,80)
+        XCTAssertEqual(final.effectiveScore,40)
+        XCTAssertEqual(course.displayGrade(for:7)?.score,50)
+        XCTAssertEqual(SparkMath(course).required(final,target:75),.points(60))
+        XCTAssertEqual(try BatchGradeEdit.parse("90%",for:final),.score(72,possible:80))
+        XCTAssertEqual(try BatchGradeEdit.parse("45",for:final),.score(45,possible:80))
+        XCTAssertNil(try BatchGradeEdit.parse("40/50",for:final))
+        let event = try XCTUnwrap(saved.activity?.last)
+        XCTAssertTrue(event.change.summary.contains("40/80"))
+        let undone = try store.undoGrade(event,in:restored)
+        XCTAssertNil(undone.localGrades)
+        XCTAssertEqual(undone.courses[1].items[0].effectivePossible,50)
+    }
+
+    @MainActor func testBulkFractionsOverrideTotalsAndSupportExtraCredit() async throws {
+        let initial = try await batchFixture()
+        let plan = CourseWeights(categories:[.init(id:"a",name:"Labs",percent:"100")],
+                                 assignments:["1":"a","2":"a","3":"a","5":"a"])
+        let data = try store.saveWeights(plan,course:8,in:initial)
+        let edits = try ["Math | Lab | 17/30", "Math | Bonus | 5/0"].map { line in
+            let request = try XCTUnwrap(GradeRequest.structured(line))
+            let row = try XCTUnwrap(request.resolve(in:data,line:line).first)
+            XCTAssertTrue(row.selected)
+            return try XCTUnwrap(row.edit)
+        }
+        let saved = try store.saveGradeBatch(edits,in:data)
+        let course = saved.courses[0]
+        XCTAssertEqual(course.homeGrade(for:7)?.score,44)
+        XCTAssertEqual(SparkMath(course).percent(),44)
+        XCTAssertEqual(course.items[0].effectivePossible,30)
+        XCTAssertEqual(course.items[4].effectiveScore,5)
+        XCTAssertEqual(try BatchGradeEdit.parse("1/0",for:course.items[0]),.score(1,possible:0))
+        let batch = try XCTUnwrap(saved.activity?.last?.batchID)
+        let undone = try store.saveGradeBatch([],in:saved,undo:batch)
+        XCTAssertNil(undone.localGrades)
+        XCTAssertEqual(undone.courses[0].items[0].effectivePossible,20)
+    }
+
+    func testLegacyScoreAndUngradedTotal() throws {
+        let legacy = try JSONDecoder().decode(GradeAdjustment.self,from:Data(#"{"score":{"_0":9}}"#.utf8))
+        XCTAssertEqual(legacy,.score(9))
+        var item = try JSONDecoder().decode(WorkItem.self,from:Data(#"{"id":1,"name":"Essay"}"#.utf8))
+        item.adjustment = try item.normalizedAdjustment(.score(nil,possible:25.5))
+        XCTAssertEqual(item.effectivePossible,25.5)
+        XCTAssertNil(GradeContribution(item))
+        XCTAssertEqual(try BatchGradeEdit.parse("full",for:item),.score(25.5,possible:25.5))
+        XCTAssertThrowsError(try item.normalizedAdjustment(.score(1,possible:.infinity)))
     }
 }

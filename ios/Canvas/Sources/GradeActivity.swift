@@ -46,7 +46,7 @@ struct GradeActivity: Codable, Identifiable, Equatable {
         var label: String {
             switch adjustment {
             case .ignored: return "Ignored"
-            case .score(let n): return n.formatted() + (points.map { "/" + $0.formatted() } ?? "") + " (adjusted)"
+            case .score(let n, let total): return (n?.formatted() ?? "Ungraded") + ((total ?? points).map { "/" + $0.formatted() } ?? "") + " (adjusted)"
             case nil: return posted ?? "Ungraded"
             }
         }

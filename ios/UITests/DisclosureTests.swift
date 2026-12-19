@@ -609,11 +609,11 @@ extension DisclosureTests {
         XCTAssertTrue(app.staticTexts["Locked in Canvas"].waitForExistence(timeout:4))
         XCTAssertTrue(app.staticTexts["17 / 20"].exists)
         app.buttons["Change grade"].tap()
-        let field = app.textFields["Earned points"]
-        field.tap()
-        field.typeText("19")
+        let total = app.textFields["Points possible"]
+        total.tap()
+        total.typeText("25")
         app.buttons["Save score"].tap()
-        XCTAssertTrue(app.staticTexts["19 / 20"].waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["17 / 25"].waitForExistence(timeout:4))
         let history = app.buttons["Grade history"]
         if !history.isHittable { app.swipeUp() }
         XCTAssertTrue(history.waitForExistence(timeout:5))
@@ -624,7 +624,7 @@ extension DisclosureTests {
         undo.tap()
         app.buttons["Undo change"].tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout:5))
-        app.navigationBars.buttons.element(boundBy:0).tap()
+        goBack(app)
         XCTAssertTrue(app.staticTexts["17 / 20"].waitForExistence(timeout:4))
     }
 
@@ -646,8 +646,11 @@ extension DisclosureTests {
         let field = app.textFields["Earned points"]
         field.tap()
         field.typeText("19")
+        let total = app.textFields["Points possible"]
+        total.tap()
+        total.typeText("25")
         app.buttons["Save score"].tap()
-        XCTAssertTrue(app.staticTexts["19 / 20"].waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["19 / 25"].waitForExistence(timeout:4))
         app.buttons["Restore Canvas grade"].tap()
         XCTAssertTrue(app.staticTexts["17 / 20"].waitForExistence(timeout:4))
         app.buttons["Ignore for grading"].tap()
@@ -813,11 +816,12 @@ extension DisclosureTests {
         let input = app.textViews["Grade instructions"]
         guard input.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
         input.tap()
-        input.typeText("Science | Lab report | ignore\nScience | Reading notes | 90%")
+        input.typeText("Science | Lab report | ignore\nScience | Reading notes | 18/20")
         app.buttons["Review changes"].tap()
+        XCTAssertTrue(app.staticTexts["8/10 → 18/20 (adjusted)"].waitForExistence(timeout:6))
         let apply = app.buttons["Apply 2 changes"]
-        guard apply.waitForExistence(timeout:6) else { XCTFail(app.debugDescription); return }
         if !apply.isHittable { app.swipeUp() }
+        XCTAssertTrue(apply.waitForExistence(timeout:6))
         XCTAssertTrue(app.staticTexts["93.33% → 90%"].exists)
         apply.tap()
         app.buttons["Apply selected changes"].tap()
@@ -827,6 +831,6 @@ extension DisclosureTests {
         app.buttons["Undo entire batch"].tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout:5))
         app.buttons["batchActivity"].tap()
-        XCTAssertTrue(app.staticTexts["9/10 (adjusted) → 8/10"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["18/20 (adjusted) → 8/10"].waitForExistence(timeout:5))
     }
 }

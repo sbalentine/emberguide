@@ -14,7 +14,7 @@ struct BatchGradeEdit {
         case "restore", "include": return nil
         default: break
         }
-        guard item.canAdjust, let possible = item.points_possible, possible.isFinite else { throw SyncIssue.malformed }
+        var possible = item.effectivePossible
         func number(_ string: String) throws -> Double {
             let raw = string.trimmingCharacters(in:.whitespaces)
             guard raw.allSatisfy({ $0.isNumber || $0 == "." }),let value = Double(raw),
@@ -23,30 +23,41 @@ struct BatchGradeEdit {
         }
         let value: Double
         switch text {
-        case "full", "full credit": value = possible
+        case "full", "full credit":
+            guard let possible, possible > 0 else { throw SyncIssue.malformed }
+            value = possible
         case let percent where percent.hasSuffix("%"):
+            guard let possible, possible > 0 else { throw SyncIssue.malformed }
             value = try number(String(percent.dropLast())) / 100 * possible
         default:
             let parts = text.components(separatedBy:"/")
             if parts.count == 2 {
-                guard try number(parts[1]) == possible else { throw SyncIssue.malformed }
+                possible = try number(parts[1])
             } else if parts.count != 1 { throw SyncIssue.malformed }
             value = try number(parts[0])
         }
-        return try item.normalizedAdjustment(.score(value))
+        return try item.normalizedAdjustment(.score(value, possible: possible))
     }
 }
 
 extension WorkItem {
     var allowsBulkGrade: Bool {
-        id > 0 && published != false && omit_from_final_grade != true && submission?.excused != true
+        id > 0 && canAdjust
     }
 
     func normalizedAdjustment(_ change: GradeAdjustment?) throws -> GradeAdjustment? {
-        guard case .score(let value) = change else { return change }
-        guard canAdjust, value.isFinite, (0...99999).contains(value) else { throw SyncIssue.malformed }
-        let rounded = (value * 100).rounded() / 100
-        return submission?.score == rounded ? nil : .score(rounded)
+        guard case .score(let value, let total) = change else { return change }
+        guard canAdjust, let possible = total ?? points_possible,
+              possible.isFinite, (0...99999).contains(possible) else { throw SyncIssue.malformed }
+        let override = possible == points_possible ? nil : possible
+        guard let value else {
+            guard submission?.score == nil else { throw SyncIssue.malformed }
+            return override == nil ? nil : .score(nil, possible: override)
+        }
+        guard value.isFinite, (0...99999).contains(value) else { throw SyncIssue.malformed }
+        let rounded = value == submission?.score ? value : (value * 100).rounded() / 100
+        if submission?.score == rounded && override == nil { return nil }
+        return .score(rounded, possible: override)
     }
 }
 
