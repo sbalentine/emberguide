@@ -15,7 +15,7 @@ struct SparkMath {
         plan = course.weights
         weights = plan?.values ?? (plan == nil ? ["all":100] : [:])
         for item in course.items where item.locked_for_user != true {
-            guard let grade = CourseGrade(course.info,item) else { continue }
+            guard let grade = GradeContribution(item) else { continue }
             guard let key = key(item) else { provisional = true; continue }
             totals[key,default:Total()].earned += grade.score
             totals[key,default:Total()].possible += grade.points

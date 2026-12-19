@@ -330,6 +330,25 @@ extension WorkItem {
         published = true
     }
 }
+/// Scored extra credit adds earned points but has no standalone percentage.
+struct GradeContribution: Identifiable {
+    let item: WorkItem
+    let score: Double
+    let points: Double
+    var id: Int { item.id }
+
+    init?(_ item: WorkItem) {
+        guard item.omit_from_final_grade != true, item.published != false,
+              item.submission?.excused != true,
+              let score = item.effectiveScore, score.isFinite,
+              let points = item.points_possible, points >= 0, points.isFinite,
+              points == 0 || (score / points * 1000).isFinite else { return nil }
+        self.item = item
+        self.score = score
+        self.points = points
+    }
+}
+
 struct CourseGrade: Identifiable {
     let course: ClassInfo
     let item: WorkItem
@@ -344,15 +363,11 @@ struct CourseGrade: Identifiable {
         return needsReview && rounded >= 70 ? "<70%" : rounded.formatted(.number.precision(.fractionLength(0...1))) + "%"
     }
     init?(_ info: ClassInfo, _ item: WorkItem) {
-        guard item.omit_from_final_grade != true, item.published != false,
-              item.submission?.excused != true,
-              let score = item.effectiveScore, score.isFinite,
-              let points = item.points_possible, points > 0, points.isFinite,
-              (score / points * 1000).isFinite else { return nil }
+        guard let contribution = GradeContribution(item), contribution.points > 0 else { return nil }
         self.course = info
         self.item = item
-        self.score = score
-        self.points = points
+        self.score = contribution.score
+        self.points = contribution.points
         if let raw = item.submission?.graded_at {
             let parser = ISO8601DateFormatter()
             let plain = parser.date(from:raw)
@@ -419,7 +434,7 @@ struct CanvasCourse: Codable, Identifiable {
         guard id < 0 || info.enrollments?.contains(where:{ $0.matches(student,course:id) }) == true else { return nil }
         var earned = 0.0, possible = 0.0
         for item in items {
-            guard let grade = CourseGrade(info,item) else { continue }
+            guard let grade = GradeContribution(item) else { continue }
             earned += grade.score
             possible += grade.points
         }
@@ -429,6 +444,38 @@ struct CanvasCourse: Codable, Identifiable {
         return ClassInfo.PublishedGrade(score:percent,letter:nil,source:id < 0 ? "Local class" : (adjusted ? "Adjusted · points" : "Points estimate"))
     }
 }
+extension CourseWeights {
+    func result(_ course:CanvasCourse) -> ClassInfo.PublishedGrade? {
+        guard let values else { return nil }
+        let rows = course.items.compactMap { item -> (String?,Double,Double)? in
+            guard let grade = GradeContribution(item) else { return nil }
+            return (assignments[String(item.id)],grade.score,grade.points)
+        }
+        guard let percent = WeightedCoursePreview.percent(rows:rows,weights:values), percent.isFinite else { return nil }
+        let partial = rows.contains { row in row.0.flatMap { values[$0] } == nil }
+        return .init(score:percent,letter:nil,source:(course.adjusted ? "Adjusted · " : "") + (partial ? "Weighted · provisional" : "Weighted"))
+    }
+}
+
+extension CanvasCourse {
+    func previewPercent(_ grades:[GradeContribution], edits:[Int:Double]) -> Double? {
+        if let plan = weights {
+            guard let weights = plan.values else { return nil }
+            let rows = grades.map { grade in
+                (plan.assignments[String(grade.item.id)], edits[grade.item.id] ?? grade.score, grade.points)
+            }
+            return WeightedCoursePreview.percent(rows:rows,weights:weights)
+        }
+        return GradeReplacementPreview.percent(rows:grades.map { ($0.item.id,$0.score,$0.points) },edits:edits)
+    }
+
+
+    func homeGrade(for student:Int) -> ClassInfo.PublishedGrade? {
+        if let weights { return weights.result(self) }
+        return displayGrade(for:student)
+    }
+}
+
 struct AlertOptions: Codable, Equatable {
     var grades = false
     var comments = false
@@ -1938,11 +1985,11 @@ struct SparkLibrary {
                 if let score {
                     facts.append(score.label)
                     if let date = score.graded { facts.append("graded " + date.formatted(date:.abbreviated,time:.omitted)) }
-                    if let weights = course.weights {
-                        if let category = categories.first(where:{ $0.id == weights.assignments[String(item.id)] }) {
-                            facts.append(category.name + " " + category.percent + "%")
-                        } else { facts.append("uncategorized, excluded from weighted grade"); uncategorized += 1 }
-                    }
+                }
+                if GradeContribution(item) != nil, let weights = course.weights {
+                    if let category = categories.first(where:{ $0.id == weights.assignments[String(item.id)] }) {
+                        facts.append(category.name + " " + category.percent + "%")
+                    } else { facts.append("uncategorized, excluded from weighted grade"); uncategorized += 1 }
                 }
                 let messages = comments["\(course.id):\(item.id)"] ?? []
                 let feedback = messages.sorted { $0.date > $1.date }.map { "Feedback \($0.date): \($0.body)" }

@@ -327,6 +327,59 @@ extension CanvasTests {
         XCTAssertEqual(stub.requests.last?.url?.path,"/api/v1/users/self/enrollments")
         XCTAssertNil(data.courses[1].displayGrade(for:8))
     }
+    func testWeightedExtraCreditCountsOnlyInItsCategory() throws {
+        let data = Data(#"""
+        {"info":{"id":1,"name":"Drama"},"items":[
+         {"id":1,"name":"Assignments","points_possible":101,"submission":{"score":89}},
+         {"id":2,"name":"Projects","points_possible":380,"submission":{"score":352.5}},
+         {"id":3,"name":"Final","points_possible":150,"submission":{"score":145}},
+         {"id":4,"name":"Notes","points_possible":20,"submission":{"score":20}},
+         {"id":5,"name":"Bonus","points_possible":0,"submission":{"score":10}}]}
+        """#.utf8)
+        var course = try JSONDecoder().decode(CanvasCourse.self,from:data)
+        course.weights = CourseWeights(categories:[
+            .init(id:"a",name:"Assignments",percent:"30"),.init(id:"b",name:"Projects",percent:"45"),
+            .init(id:"c",name:"Final",percent:"15"),.init(id:"d",name:"Notes",percent:"10")],
+            assignments:["1":"a","2":"b","3":"c","4":"d"])
+        XCTAssertEqual(course.homeGrade(for:7)?.score,92.7)
+        XCTAssertEqual(course.homeGrade(for:7)?.source,"Weighted · provisional")
+        course.weights?.assignments["5"] = "a"
+        XCTAssertEqual(course.homeGrade(for:7)?.score,95.6)
+        XCTAssertEqual(course.homeGrade(for:7)?.source,"Weighted")
+        XCTAssertEqual(try XCTUnwrap(SparkMath(course).percent()),95.64936,accuracy:0.00001)
+        let grades = course.items.compactMap(GradeContribution.init)
+        XCTAssertEqual(course.previewPercent(grades,edits:[:]),95.6)
+        XCTAssertEqual(course.previewPercent(grades,edits:[5:0]),92.7)
+        XCTAssertNil(CourseGrade(course.info,course.items[4]))
+        course.items[4].adjustment = .ignored
+        XCTAssertEqual(course.homeGrade(for:7)?.score,92.7)
+    }
+
+    func testExtraCreditNeedsAPositiveTotalAndAnEligibleScore() throws {
+        let data = Data(#"""
+        {"info":{"id":-1,"name":"Art"},"items":[
+         {"id":1,"name":"Bonus","points_possible":0,"submission":{"score":5}},
+         {"id":2,"name":"Excused","points_possible":0,"submission":{"score":3,"excused":true}},
+         {"id":3,"name":"Omitted","points_possible":0,"omit_from_final_grade":true,"submission":{"score":3}},
+         {"id":4,"name":"Unpublished","points_possible":0,"published":false,"submission":{"score":3}},
+         {"id":5,"name":"Unknown","submission":{"score":3}},
+         {"id":6,"name":"Invalid","points_possible":-1,"submission":{"score":3}},
+         {"id":7,"name":"Ungraded","points_possible":0},
+         {"id":8,"name":"Project","points_possible":20,"submission":{"score":17}}]}
+        """#.utf8)
+        var course = try JSONDecoder().decode(CanvasCourse.self,from:data)
+        let grades = course.items.compactMap(GradeContribution.init)
+        XCTAssertEqual(grades.map(\.id),[1,8])
+        XCTAssertEqual(course.homeGrade(for:7)?.label,"110%")
+        XCTAssertEqual(course.previewPercent(grades,edits:[8:15]),100)
+        course.weights = CourseWeights(categories:[.init(id:"a",name:"Bonus",percent:"40"),
+            .init(id:"b",name:"Projects",percent:"60")],assignments:["1":"a","8":"b"])
+        XCTAssertEqual(course.homeGrade(for:7)?.score,85)
+        course.items.removeLast()
+        XCTAssertNil(course.homeGrade(for:7))
+        XCTAssertNil(course.displayGrade(for:7))
+    }
+
     func testEstimateDoesNotClaimOfficialGrade() async throws {
         let scores = (200,#"[{"id":1,"name":"Lab","points_possible":20,"submission":{"score":18}},{"id":2,"name":"Quiz","points_possible":10,"submission":{"score":0}},{"id":3,"name":"Excused","points_possible":100,"submission":{"score":0,"excused":true}},{"id":4,"name":"Ignored","points_possible":20,"omit_from_final_grade":true,"submission":{"score":20}}]"#,nil as String?)
         stub.responses = [profile,(200,#"[{"id":1,"name":"Math","enrollments":[{"type":"student","grades":{"unposted_current_score":80}}]},{"id":2,"name":"Art","hide_final_grades":true,"enrollments":[{"type":"student"}]},{"id":3,"name":"PE","enrollments":[{"type":"observer"}]}]"#,nil),scores,scores,scores,(403,"",nil)]

@@ -593,26 +593,6 @@ private struct GradeCategoryLabel: View {
     }
 }
 
-private extension CourseWeights {
-    func result(_ course:CanvasCourse) -> ClassInfo.PublishedGrade? {
-        guard let values else { return nil }
-        let rows = course.items.compactMap { item -> (String?,Double,Double)? in
-            guard let grade = CourseGrade(course.info,item) else { return nil }
-            return (assignments[String(item.id)],grade.score,grade.points)
-        }
-        guard let percent = WeightedCoursePreview.percent(rows:rows,weights:values), percent.isFinite else { return nil }
-        let partial = rows.contains { row in row.0.flatMap { values[$0] } == nil }
-        return .init(score:percent,letter:nil,source:(course.adjusted ? "Adjusted · " : "") + (partial ? "Weighted · provisional" : "Weighted"))
-    }
-}
-
-private extension CanvasCourse {
-    func homeGrade(for student:Int) -> ClassInfo.PublishedGrade? {
-        if let weights { return weights.result(self) }
-        return displayGrade(for:student)
-    }
-}
-
 @available(iOS 26.0, *)
 @Generable
 private struct SparkCategoryChoice {
@@ -828,6 +808,8 @@ private struct AssignmentDetail: View {
                     Spacer()
                     Text(grade.score.formatted() + " / " + GradeNumber.text(grade.points)).monospacedDigit()
                 }
+            } else if let bonus = GradeContribution(item) {
+                LabeledContent("Extra credit",value:bonus.score.formatted() + " pts")
             } else if let posted = item.postedGrade {
                 LabeledContent("Posted grade",value:posted)
             } else if let points = item.points_possible {
@@ -939,17 +921,6 @@ private struct WhatIfGrades: View {
     @State private var inputs: [Int:String] = [:]
     @State private var search = ""
 
-    private func percent(_ grades:[CourseGrade], edits:[Int:Double]) -> Double? {
-        if let plan = course.weights {
-            guard let weights = plan.values else { return nil }
-            let rows = grades.map { grade in
-                (plan.assignments[String(grade.item.id)], edits[grade.item.id] ?? grade.score, grade.points)
-            }
-            return WeightedCoursePreview.percent(rows:rows,weights:weights)
-        }
-        return GradeReplacementPreview.percent(rows:grades.map { ($0.item.id,$0.score,$0.points) },edits:edits)
-    }
-
     private func score(_ text:String) -> Double? {
         let clean = text.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
         guard clean.allSatisfy({ $0.isNumber || $0 == "." }),
@@ -963,7 +934,7 @@ private struct WhatIfGrades: View {
     }
 
     var body: some View {
-        let grades = course.items.compactMap { CourseGrade(course.info,$0) }
+        let grades = course.items.compactMap(GradeContribution.init)
         let weights = course.weights?.values ?? [:]
         let selectable = grades.filter { grade in
             guard let plan = course.weights else { return true }
@@ -984,12 +955,12 @@ private struct WhatIfGrades: View {
                         HStack {
                             VStack(alignment:.leading) {
                                 Text("Current estimate").font(.caption)
-                                Text(label(percent(grades,edits:[:]))).font(.title2.bold())
+                                Text(label(course.previewPercent(grades,edits:[:]))).font(.title2.bold())
                             }
                             Spacer()
                             VStack(alignment:.trailing) {
                                 Text("Projected").font(.caption)
-                                Text(label(valid ? percent(grades,edits:edits) : nil))
+                                Text(label(valid ? course.previewPercent(grades,edits:edits) : nil))
                                     .font(.title2.bold()).foregroundStyle(Color.lavender)
                                     .accessibilityIdentifier("projection")
                             }
@@ -1009,7 +980,8 @@ private struct WhatIfGrades: View {
                             HStack {
                                 VStack(alignment:.leading) {
                                     Text(verbatim:grade.item.name)
-                                    Text((grade.item.adjustment == nil ? "Actual · " : "Adjusted · ") + GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
+                                    Text(grade.points == 0 ? "Extra credit · " + grade.score.formatted() + " pts" :
+                                         (grade.item.adjustment == nil ? "Actual · " : "Adjusted · ") + GradeNumber.text(grade.score) + " / " + GradeNumber.text(grade.points))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -1063,7 +1035,7 @@ private struct WeightEditor: View {
             }
             if let values = draft.values {
                 Text("Total weight: " + values.values.reduce(0,+).formatted() + "%").font(.subheadline)
-                let graded = course.items.filter { CourseGrade(course.info,$0) != nil }.map { String($0.id) }
+                let graded = course.items.filter { GradeContribution($0) != nil }.map { String($0.id) }
                 let count = WeightEditorUnassigned.keys(graded:graded,mapping:draft.assignments,ids:Array(values.keys)).count
                 if count > 0 {
                     Text("Provisional · \(count) uncategorized scores excluded").foregroundStyle(.orange)
@@ -1110,6 +1082,8 @@ private struct WeightEditor: View {
                         Text(verbatim:item.name)
                         if let grade = CourseGrade(course.info,item) {
                             Text(grade.label).font(.caption).foregroundStyle(.secondary)
+                        } else if let bonus = GradeContribution(item) {
+                            Text("Extra credit · " + bonus.score.formatted() + " pts").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }.pickerStyle(.menu)
@@ -3695,7 +3669,7 @@ private struct PersonalDashboard: View {
                     if let subject, let grade = CourseGrade(subject.info,row) {
                         GradeBadge(grade:grade)
                     }
-                    Text(score.formatted() + (row.points_possible.map { " / " + GradeNumber.text($0) } ?? ""))
+                    Text(row.points_possible == 0 ? "Extra credit · " + score.formatted() + " pts" : score.formatted() + (row.points_possible.map { " / " + GradeNumber.text($0) } ?? ""))
                         .font(.subheadline)
                 }
             } else if row.submission?.missing == true { Text("Missing").font(.caption.bold()).foregroundStyle(.pink).padding(.horizontal,8).padding(.vertical,4).background(.pink.opacity(0.15),in:Capsule()) }
