@@ -155,13 +155,29 @@
           }
           guard try store.vault.load()?.slot == login.slot else { throw SyncIssue.changed }
           defaults.set(false, forKey: defaultsKey + ".paused")
+          let localAuthor = GradeAuthor.current(login)
           defaults.set([user, ownerName], forKey: defaultsKey)
+          let familyAuthor = GradeAuthor.current(login)
+          if prior == nil, let alias = defaults.string(forKey:"gradeName." + localAuthor.id),
+             defaults.string(forKey:"gradeName." + familyAuthor.id) == nil {
+            defaults.set(alias,forKey:"gradeName." + familyAuthor.id)
+          }
           verifiedAccount = user
           engine = CKSyncEngine(
             .init(database: database, stateSerialization: state, delegate: self))
           UIApplication.shared.registerForRemoteNotifications()
         }
         guard let engine else { return }
+        let author = GradeAuthor.current(login)
+        let nameKey = "gradeDefault." + author.id
+        if defaults.string(forKey:nameKey) == nil, defaults.string(forKey:"gradeName." + author.id) == nil,
+          let zone, let shareID = try? await database.recordZone(for:zone).share?.recordID,
+          let existing = try? await database.record(for:shareID) as? CKShare,
+          let components = existing.currentUserParticipant?.userIdentity.nameComponents {
+          let name = GradeAuthor.clean(components.givenName ?? PersonNameComponentsFormatter().string(from:components))
+          if !name.isEmpty { defaults.set(name,forKey:nameKey) }
+        }
+        guard engine === self.engine else { return }
         status = "Syncing…"
         try capture()
         try await engine.fetchChanges()
@@ -193,6 +209,7 @@
       let point = RestorePoint(snapshot)
       let rows = try point.rows()
       guard zone.zoneName == "Family-" + point.workspaceID else { throw SyncIssue.changed }
+      journal.captureActivity(snapshot.activity ?? [])
       if journal.staged == rows { journal.baseline = rows }
       journal.staged = nil
       if journal.backups.isEmpty { journal.backups.append(point) }
@@ -218,12 +235,13 @@
       let data = try current()
       let point = RestorePoint(data)
       let rows = try journal.merged()
-      guard rows != journal.baseline else { return }
-      let updated = try point.replacingRows(rows).applying(to: data)
+      var updated = rows == journal.baseline ? data : try point.replacingRows(rows).applying(to: data)
+      journal.mergeActivity(into:&updated)
       let projected = try RestorePoint(updated).rows()
-      guard projected != journal.baseline else { return }
-      PrivateBackups.shared.changed()
-      remember(point)
+      if projected != journal.baseline {
+        PrivateBackups.shared.changed()
+        remember(point)
+      } else if updated.activity?.count == data.activity?.count { return }
       journal.staged = projected
       try persist()
       guard let login = try store.vault.load(), login.slot == slot else { throw SyncIssue.changed }
@@ -365,12 +383,35 @@
     func updateUIViewController(_ view: UICloudSharingController, context: Context) {}
   }
   struct FamilySettings: View {
+    @State private var editingName = false
+    @State private var name = ""
+    @State private var identity = ""
+    @State private var revision = 0
     let store: PersonalStore
     let restore: (RestorePoint) throws -> Void
     @ObservedObject private var sync = FamilySync.shared
     @State private var selected: RestorePoint?
     var body: some View {
       Section("iCloud & family") {
+        if let login = try? store.vault.load() {
+          let author = GradeAuthor.current(login)
+          Button {
+            identity = author.id
+            name = author.name
+            editingName = true
+          } label: {
+            LabeledContent("Grade activity name",value:author.name)
+          }.id(revision)
+          .alert("Grade activity name",isPresented:$editingName) {
+            TextField("Display name",text:$name)
+            Button("Save") {
+              guard let current = try? store.vault.load(), GradeAuthor.current(current).id == identity else { return }
+              UserDefaults.standard.set(GradeAuthor.clean(name),forKey:"gradeName." + identity)
+              revision += 1
+            }
+            Button("Cancel",role:.cancel) {}
+          } message: { Text("Family members see this name on future edits from this device. Clear it to use the default.") }
+        }
         HStack {
           if sync.busy { ProgressView() }
           Text(sync.status).font(.footnote)
@@ -393,7 +434,7 @@
           Button("Pause on this device") { sync.disable() }
         }
         Text(
-          "Sync local work, grades, calendar and preferences for this Canvas student. Invited family members can edit everything shared. Tokens stay on this device."
+          "Sync local work, grade changes, names, reasons, calendar and preferences for this Canvas student. Invited family members can edit everything shared. Tokens stay on this device."
         ).font(.caption)
       }.disabled(sync.busy)
         .sheet(

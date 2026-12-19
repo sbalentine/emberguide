@@ -15,7 +15,7 @@ struct SparkMath {
         plan = course.weights
         weights = plan?.values ?? (plan == nil ? ["all":100] : [:])
         for item in course.items {
-            guard let grade = CourseGrade(course.info,item) else { continue }
+            guard let grade = GradeContribution(item) else { continue }
             guard let key = key(item) else { provisional = true; continue }
             totals[key,default:Total()].earned += grade.score
             totals[key,default:Total()].possible += grade.points
@@ -107,7 +107,7 @@ extension PersonalStore {
 
     // Merge into the latest snapshot after inference. Never replace a concurrent picker or family edit.
     @MainActor func categorize(_ choices:[Int:String], course:CanvasCourse, in snapshot:SchoolSnapshot,
-                               automatic:Bool = false) throws -> SchoolSnapshot {
+                               automatic:Bool = false, suggested:Bool = false) throws -> SchoolSnapshot {
         guard let login = try vault.load(), login.origin == snapshot.origin,
               login.account == snapshot.student.id else { throw SyncIssue.changed }
         var data = try restore(login)
@@ -129,7 +129,9 @@ extension PersonalStore {
             data.automaticCategories?.pending[course.id]?.remove(id)
             data.automaticCategories?.generated[course.id,default:[:]][key] = automatic && !choice.isEmpty ? choice : nil
         }
+        let previous = data
         data.courses[index].weights = weights
+        data.recordActivity(from:previous,login:login,courseID:course.id,source:automatic || suggested ? .spark : .manual)
         try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
         return data
     }
@@ -185,10 +187,11 @@ struct SparkNotice:Decodable {
     let message:String?
     let posted_at:String?
     let published:Bool?
+    let locked_for_user:Bool?
     let workflow_state:String?
     let delayed_post_at:String?
     func record(_ course:CanvasCourse,now:Date) -> SparkLibrary.Record? {
-        guard id > 0,published != false,
+        guard id > 0,published != false,locked_for_user != true,
               workflow_state == nil || workflow_state == "active" || workflow_state == "published",
               let raw = posted_at,let posted = Self.parse(raw),posted <= now,
               now.timeIntervalSince(posted) < 14*86400 else { return nil }
@@ -231,11 +234,11 @@ extension PersonalStore {
                 var visited = Set<String>()
                 let blocked = Set(modules.flatMap { module in
                     (module.items ?? []).compactMap { item in
-                        item.locked || item.published == false ? item.page_url : nil
+                        module.locked || item.locked || item.published == false ? item.page_url : nil
                     }
                 })
                 var count = 0
-                let ranked = modules.filter { $0.published != false }.reversed().sorted {
+                let ranked = modules.filter { !$0.locked && $0.published != false }.reversed().sorted {
                     func distance(_ m:CourseModule) -> TimeInterval {
                         (m.items ?? []).compactMap { $0.assignment(in:course)?.due }.map { abs($0.timeIntervalSince(now)) }.min() ?? .infinity
                     }

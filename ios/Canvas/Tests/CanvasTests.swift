@@ -138,14 +138,35 @@ extension CanvasTests {
         XCTAssertEqual(CanvasInstructions.plain("<p>Visible</p><script>secret"),"Visible")
         XCTAssertTrue(CanvasInstructions.plain(String(repeating:"a",count:20_001)).hasSuffix("See Canvas for the rest."))
     }
+    @MainActor func testLockedAssignmentDetailsAndGradeOverrides() async throws {
+        let login = api.login
+        let row = #"[{"id":5,"name":"Lab","locked_for_user":true,"points_possible":20,"submission":{"score":17}}]"#
+        stub.responses = [profile,courses,(200,row,nil)]
+        var data = try await store.sync(login,replacing:true)
+        let link = try JSONDecoder().decode(CourseModule.Item.self,from:Data(
+            #"{"id":3,"title":"Lab","type":"Assignment","content_id":5,"locked_for_user":true}"#.utf8))
+        let item = try XCTUnwrap(link.assignment(in:data.courses[0]))
+        XCTAssertNil(item.instructions)
+        XCTAssertEqual(item.postedGrade,"17/20")
+        data = try store.setGrade(.score(19),course:8,item:item,in:data)
+        XCTAssertEqual(try store.restore(login).grades.first?.score,19)
+        data = try store.setGrade(.ignored,course:8,item:data.courses[0].items[0],in:data)
+        XCTAssertTrue(data.grades.isEmpty)
+        XCTAssertEqual(data.ignoredGrades.first?.score,17)
+        data = try store.setGrade(nil,course:8,item:data.courses[0].items[0],in:data)
+        XCTAssertEqual(data.grades.first?.score,17)
+        XCTAssertEqual(data.courses[0].items[0].locked_for_user,true)
+        XCTAssertEqual(stub.requests.count,3)
+    }
+
     @MainActor func testInstructionsOffline() async throws {
         let login = api.login
-        stub.responses = [profile,courses,(200,#"[{"id":4,"name":"Lab","description":"<p>Read chapter 2</p>"},{"id":5,"name":"Later","locked_for_user":true,"description":"Private text"},{"id":6,"name":"None"}]"#,nil)]
+        stub.responses = [profile,courses,(200,#"[{"id":4,"name":"Lab","description":"<p>Read chapter 2</p>"},{"id":5,"name":"Later","locked_for_user":true,"description":"<p>Read chapter 3</p>"},{"id":6,"name":"None"}]"#,nil)]
         _ = try await store.sync(login,replacing:true)
         let restored = try store.restore(login)
-        XCTAssertEqual(restored.courses[0].items.map(\.instructions),["Read chapter 2","Private text",nil])
+        XCTAssertEqual(restored.courses[0].items.map(\.instructions),["Read chapter 2","Read chapter 3",nil])
         let serialized = String(decoding:try Data(contentsOf:store.file(login)),as:UTF8.self)
-        XCTAssertTrue(serialized.contains("Private text"))
+        XCTAssertEqual(restored.courses[0].items[1].locked_for_user,true)
         XCTAssertFalse(serialized.contains("<p>"))
         XCTAssertEqual(stub.requests.count,3)
     }
@@ -305,6 +326,59 @@ extension CanvasTests {
         XCTAssertEqual(stub.requests.last?.url?.path,"/api/v1/users/self/enrollments")
         XCTAssertNil(data.courses[1].displayGrade(for:8))
     }
+    func testWeightedExtraCreditCountsOnlyInItsCategory() throws {
+        let data = Data(#"""
+        {"info":{"id":1,"name":"Drama"},"items":[
+         {"id":1,"name":"Assignments","points_possible":101,"submission":{"score":89}},
+         {"id":2,"name":"Projects","points_possible":380,"submission":{"score":352.5}},
+         {"id":3,"name":"Final","points_possible":150,"submission":{"score":145}},
+         {"id":4,"name":"Notes","points_possible":20,"submission":{"score":20}},
+         {"id":5,"name":"Bonus","points_possible":0,"submission":{"score":10}}]}
+        """#.utf8)
+        var course = try JSONDecoder().decode(CanvasCourse.self,from:data)
+        course.weights = CourseWeights(categories:[
+            .init(id:"a",name:"Assignments",percent:"30"),.init(id:"b",name:"Projects",percent:"45"),
+            .init(id:"c",name:"Final",percent:"15"),.init(id:"d",name:"Notes",percent:"10")],
+            assignments:["1":"a","2":"b","3":"c","4":"d"])
+        XCTAssertEqual(course.homeGrade(for:7)?.score,92.7)
+        XCTAssertEqual(course.homeGrade(for:7)?.source,"Weighted · provisional")
+        course.weights?.assignments["5"] = "a"
+        XCTAssertEqual(course.homeGrade(for:7)?.score,95.6)
+        XCTAssertEqual(course.homeGrade(for:7)?.source,"Weighted")
+        XCTAssertEqual(try XCTUnwrap(SparkMath(course).percent()),95.64936,accuracy:0.00001)
+        let grades = course.items.compactMap(GradeContribution.init)
+        XCTAssertEqual(course.previewPercent(grades,edits:[:]),95.6)
+        XCTAssertEqual(course.previewPercent(grades,edits:[5:0]),92.7)
+        XCTAssertNil(CourseGrade(course.info,course.items[4]))
+        course.items[4].adjustment = .ignored
+        XCTAssertEqual(course.homeGrade(for:7)?.score,92.7)
+    }
+
+    func testExtraCreditNeedsAPositiveTotalAndAnEligibleScore() throws {
+        let data = Data(#"""
+        {"info":{"id":-1,"name":"Art"},"items":[
+         {"id":1,"name":"Bonus","points_possible":0,"submission":{"score":5}},
+         {"id":2,"name":"Excused","points_possible":0,"submission":{"score":3,"excused":true}},
+         {"id":3,"name":"Omitted","points_possible":0,"omit_from_final_grade":true,"submission":{"score":3}},
+         {"id":4,"name":"Unpublished","points_possible":0,"published":false,"submission":{"score":3}},
+         {"id":5,"name":"Unknown","submission":{"score":3}},
+         {"id":6,"name":"Invalid","points_possible":-1,"submission":{"score":3}},
+         {"id":7,"name":"Ungraded","points_possible":0},
+         {"id":8,"name":"Project","points_possible":20,"submission":{"score":17}}]}
+        """#.utf8)
+        var course = try JSONDecoder().decode(CanvasCourse.self,from:data)
+        let grades = course.items.compactMap(GradeContribution.init)
+        XCTAssertEqual(grades.map(\.id),[1,8])
+        XCTAssertEqual(course.homeGrade(for:7)?.label,"110%")
+        XCTAssertEqual(course.previewPercent(grades,edits:[8:15]),100)
+        course.weights = CourseWeights(categories:[.init(id:"a",name:"Bonus",percent:"40"),
+            .init(id:"b",name:"Projects",percent:"60")],assignments:["1":"a","8":"b"])
+        XCTAssertEqual(course.homeGrade(for:7)?.score,85)
+        course.items.removeLast()
+        XCTAssertNil(course.homeGrade(for:7))
+        XCTAssertNil(course.displayGrade(for:7))
+    }
+
     func testEstimateDoesNotClaimOfficialGrade() async throws {
         let scores = (200,#"[{"id":1,"name":"Lab","points_possible":20,"submission":{"score":18}},{"id":2,"name":"Quiz","points_possible":10,"submission":{"score":0}},{"id":3,"name":"Excused","points_possible":100,"submission":{"score":0,"excused":true}},{"id":4,"name":"Ignored","points_possible":20,"omit_from_final_grade":true,"submission":{"score":20}}]"#,nil as String?)
         stub.responses = [profile,(200,#"[{"id":1,"name":"Math","enrollments":[{"type":"student","grades":{"unposted_current_score":80}}]},{"id":2,"name":"Art","hide_final_grades":true,"enrollments":[{"type":"student"}]},{"id":3,"name":"PE","enrollments":[{"type":"observer"}]}]"#,nil),scores,scores,scores,(403,"",nil)]
@@ -1266,11 +1340,242 @@ extension CanvasTests {
         XCTAssertThrowsError(try store.categorize([2:"bad"],course:course,in:fresh))
         let manual = try store.categorize([2:"lab"],course:course,in:fresh)
         XCTAssertEqual(manual.automaticCategories?.pending[8],[3])
+        XCTAssertEqual(manual.activity?.last?.source,.manual)
+        XCTAssertEqual(manual.activity?.last?.change.summary,"Unassigned → Labs")
         XCTAssertThrowsError(try store.categorize([2:"test"],course:course,in:fresh,automatic:true))
-        _ = try store.categorize([3:"test"],course:course,in:fresh,automatic:true)
+        let generated = try store.categorize([3:"test"],course:course,in:fresh,automatic:true)
+        XCTAssertEqual(generated.activity?.last?.source,.spark)
+        XCTAssertEqual(generated.activity?.last?.assignment,3)
         let reloaded = try await store.sync(login,replacing:false)
         XCTAssertEqual(reloaded.courses.first?.weights?.assignments,["1":"lab","2":"lab","3":"test"])
         XCTAssertTrue(reloaded.automaticCategories?.pending.isEmpty == true)
         XCTAssertNil(try store.setAutomaticCategories(false,in:reloaded).automaticCategories)
+    }
+}
+
+extension CanvasTests {
+    func testAssignmentSourceUsesOnlySchoolAndCanvasIDs() {
+        let origin = "https://School.example.edu:8443/"
+        XCTAssertEqual(CanvasAPI.assignmentURL(origin:origin,course:8,item:17)?.absoluteString,
+                       "https://school.example.edu:8443/courses/8/assignments/17")
+        XCTAssertNil(CanvasAPI.assignmentURL(origin:origin,course:-8,item:17))
+        XCTAssertNil(CanvasAPI.assignmentURL(origin:origin,course:8,item:-17))
+        for invalid in ["http://school.example.edu","https://user@school.example.edu",
+                        "https://school.example.edu?token=secret","https://school.example.edu/path"] {
+            XCTAssertNil(CanvasAPI.assignmentURL(origin:invalid,course:8,item:17))
+        }
+    }
+}
+
+extension CanvasTests {
+    @MainActor func testActivityUndoConflictAndCanvasWithoutAlerts() async throws {
+        let login = api.login
+        func fetch(_ score: Int) async throws -> SchoolSnapshot {
+            stub.responses = [profile,courses,(200,"""
+            [{"id":1,"name":"Lab","points_possible":10,"submission":{"score":\(score)}}]
+            """,nil)]
+            return try await store.sync(login,replacing:vault.login == nil)
+        }
+        var data = try await fetch(5)
+        XCTAssertNil(data.activity)
+        func change(_ value: GradeAdjustment?) throws {
+            data = try store.setGrade(value,course:8,item:data.courses[0].items[0],in:data,reason:"  Makeup  ")
+        }
+        try change(.score(8))
+        let first = try XCTUnwrap(data.activity?.last)
+        XCTAssertEqual(first.reason,"Makeup")
+        XCTAssertEqual(first.author,GradeAuthor.current(login))
+        XCTAssertEqual(first.change.summary,"5/10 → 8/10 (adjusted)")
+        let stale = data
+        try change(.score(8))
+        XCTAssertEqual(data.activity?.count,1)
+        try change(.ignored)
+        XCTAssertThrowsError(try store.undoGrade(first,in:stale))
+        let ignored = try XCTUnwrap(data.activity?.last)
+        data = try store.undoGrade(ignored,in:data)
+        XCTAssertEqual(data.activity?.last?.undoOf,ignored.id)
+        XCTAssertEqual(data.activity?.last?.source,.undo)
+        XCTAssertEqual(data.courses[0].items[0].adjustment,.score(8))
+        XCTAssertThrowsError(try store.undoGrade(first,in:stale))
+        try change(nil)
+        let cleared = try XCTUnwrap(data.activity?.last)
+        data = try store.undoGrade(cleared,in:data)
+        XCTAssertEqual(data.courses[0].items[0].adjustment,.score(8))
+        data = try await fetch(9)
+        let canvas = try XCTUnwrap(data.activity?.last)
+        XCTAssertEqual(canvas.source,.canvas)
+        XCTAssertEqual(canvas.change.summary,"5/10 → 9/10")
+        XCTAssertNil(canvas.author)
+        XCTAssertTrue(canvas.reason?.contains("cleared") == true)
+        var journal = WorkspaceJournal()
+        journal.captureActivity([canvas])
+        XCTAssertTrue(journal.pending.isEmpty)
+        XCTAssertNil(data.courses[0].items[0].adjustment)
+        XCTAssertThrowsError(try store.undoGrade(canvas,in:data))
+        let refreshed = try await fetch(9)
+        XCTAssertEqual(refreshed.activity,data.activity)
+        XCTAssertEqual(refreshed.activity?.count,6)
+    }
+
+    @MainActor func testActivityJournalSurvivesZeroNetChangeAndDoesNotEcho() async throws {
+        let login = api.login
+        stub.responses = [profile,courses,(200,#"[{"id":1,"name":"Lab","points_possible":10,"submission":{"score":7}}]"#,nil)]
+        var peer = try await store.sync(login,replacing:true)
+        var data = try store.setGrade(.ignored,course:8,item:peer.courses[0].items[0],in:peer)
+        data = try store.setGrade(nil,course:8,item:data.courses[0].items[0],in:data)
+        var sender = WorkspaceJournal()
+        sender.captureActivity(try XCTUnwrap(data.activity))
+        XCTAssertEqual(sender.pending.count,2)
+        XCTAssertTrue(try sender.merged().isEmpty)
+        var receiver = WorkspaceJournal()
+        receiver.edits = try JSONDecoder().decode([String:WorkspaceEdit].self,from:JSONEncoder().encode(sender.edits))
+        receiver.mergeActivity(into:&peer)
+        receiver.mergeActivity(into:&peer)
+        XCTAssertEqual(peer.activity,data.activity)
+        receiver.captureActivity(peer.activity ?? [])
+        XCTAssertTrue(receiver.pending.isEmpty)
+        let last = try XCTUnwrap(peer.activity?.last)
+        XCTAssertTrue(last.canUndo(in:peer))
+        peer.hiddenIDs = [8]
+        XCTAssertFalse(last.canUndo(in:peer))
+    }
+
+    @MainActor func testActivityLocalScoreWeightsAndRecovery() async throws {
+        let login = api.login
+        stub.responses = [profile,courses,(200,"[]",nil)]
+        var data = try await store.sync(login,replacing:true)
+        var draft = LocalAssignment(course:8,title:"Art",score:6)
+        data = try store.saveLocal(draft,in:data)
+        let point = try XCTUnwrap(store.recover(.create,in:data).1.first)
+        draft.score = 8
+        data = try store.saveLocal(draft,in:data)
+        data = try store.undoGrade(try XCTUnwrap(data.activity?.last),in:data)
+        XCTAssertEqual(data.localWork?[draft.id]?.score,6)
+        let weights = CourseWeights(categories:[.init(id:"a",name:"Labs",percent:"100")],
+                                    assignments:[String(draft.id):"a"])
+        data = try store.saveWeights(weights,course:8,in:data)
+        XCTAssertEqual(data.activity?.suffix(2).map(\.change.summary),["Points → Labs 100%","Unassigned → Labs"])
+        let count = try XCTUnwrap(data.activity?.count)
+        data = try store.recover(.restore(point.id),in:data).0
+        XCTAssertEqual(data.activity?.count,count+2)
+        XCTAssertEqual(data.activity?.last?.source,.recovery)
+    }
+
+    func testActivityNameIsScopedToFamilyAndStudent() throws {
+        let login = api.login
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let key = "family." + login.slot.uuidString
+        defaults.set(["one","owner"],forKey:key)
+        let first = GradeAuthor.current(login,defaults:defaults)
+        defaults.set("Dad",forKey:"gradeName." + first.id)
+        XCTAssertEqual(GradeAuthor.current(login,defaults:defaults).name,"Dad")
+        defaults.set(["two","owner"],forKey:key)
+        XCTAssertNotEqual(GradeAuthor.current(login,defaults:defaults).name,"Dad")
+        defaults.set(["one","owner"],forKey:key)
+        let sibling = Login(origin:login.origin,token:login.token,expiry:nil,account:8,slot:login.slot)
+        XCTAssertNotEqual(GradeAuthor.current(sibling,defaults:defaults).name,"Dad")
+        XCTAssertEqual(GradeAuthor.clean("  Test\n  user "),"Test user")
+    }
+}
+
+extension CanvasTests {
+    @MainActor private func batchFixture() async throws -> SchoolSnapshot {
+        stub.responses = [profile,(200,#"[{"id":8,"name":"Math","enrollments":[{"type":"student"}]},{"id":9,"name":"Drama","enrollments":[{"type":"student"}]}]"#,nil),
+            (200,#"""
+            [{"id":1,"name":"Lab","points_possible":20,"submission":{"score":12}},
+             {"id":2,"name":"Quiz","points_possible":10,"due_at":"2026-10-02T12:00:00Z","submission":{"score":0,"missing":true}},
+             {"id":3,"name":"Quiz","points_possible":10,"due_at":"2026-12-02T12:00:00Z","submission":{"score":0,"missing":true}},
+             {"id":4,"name":"Excused","points_possible":10,"submission":{"excused":true,"missing":true}},
+             {"id":5,"name":"Bonus","points_possible":0,"submission":{"score":2}}]
+            """#,nil),
+            (200,#"[{"id":1,"name":"Final","points_possible":50,"locked_for_user":true,"submission":{"score":40}}]"#,nil)]
+        return try await store.sync(api.login,replacing:true)
+    }
+
+    @MainActor func testBatchParsingMatchingAndMissingRules() async throws {
+        var data = try await batchFixture()
+        func rows(_ line: String) throws -> [GradeProposal] {
+            try XCTUnwrap(GradeRequest.structured(line)).resolve(in:data,line:line)
+        }
+        XCTAssertEqual(try rows("Math\tLab\t92%").first?.edit?.adjustment,.score(18.4))
+        XCTAssertEqual(try rows("math | lab | 17 / 20").first?.edit?.adjustment,.score(17))
+        XCTAssertEqual(try rows("Drama | Final | full").first?.edit?.adjustment,.score(50))
+        XCTAssertEqual(try rows("Math | All missing | ignore").compactMap { $0.edit?.item },[2,3])
+        XCTAssertEqual(try rows("Math | All missing before 2026-11-01 | ignore").compactMap { $0.edit?.item },[2])
+        XCTAssertNil(try rows("Math | All missing before 2026-02-30 | ignore").first?.edit)
+        XCTAssertNil(try rows("Math | All missing | full").first?.edit)
+        XCTAssertNil(try rows("Math | Excused | ignore").first?.edit)
+        XCTAssertNil(try rows("Math | Bonus | full").first?.edit)
+        XCTAssertNil(try rows("Math | Lab | 12").first?.edit)
+        for bad in ["NaN","-1","17/10","2/3/4","999999","100% extra","1e4"] {
+            XCTAssertNil(try rows("Math | Lab | " + bad).first?.edit)
+        }
+        var ambiguous = try XCTUnwrap(rows("Math | Quiz | full").first)
+        XCTAssertFalse(ambiguous.selected)
+        XCTAssertNil(ambiguous.edit)
+        ambiguous.choice = 1
+        XCTAssertEqual(ambiguous.edit?.item,3)
+        XCTAssertNil(try rows("Mat | Lab | 9").first?.edit)
+        let inferred = GradeRequest(course:"Drama",assignment:"Final",value:"90%",inferred:true)
+        XCTAssertFalse(try XCTUnwrap(inferred.resolve(in:data,line:"For Drama, change Final to 90%.").first).selected)
+        let incorrect = GradeRequest(course:"Drama",assignment:"Final",value:"90",inferred:true)
+        XCTAssertNil(incorrect.resolve(in:data,line:"For Drama, change Final to 90%.").first?.edit)
+        XCTAssertEqual(inferred.resolve(in:data,line:"For Drama, change Final to 90%.").first?.edit?.adjustment,.score(45))
+        let guessed = GradeRequest(course:"Math",assignment:"all missing before 2026-11-01",value:"ignore",inferred:true)
+        XCTAssertNil(guessed.resolve(in:data,line:"In Math ignore all missing before November 1").first?.edit)
+        data.hiddenIDs = [9]
+        XCTAssertNil(try rows("Drama | Final | 45").first?.edit)
+    }
+
+    @MainActor func testGradeBatchProjectionAtomicCommitAndUndo() async throws {
+        let initial = try await batchFixture()
+        let plan = CourseWeights(categories:[.init(id:"a",name:"Labs",percent:"100")],
+                                 assignments:["1":"a","2":"a","3":"a","5":"a"])
+        let weighted = try store.saveWeights(plan,course:8,in:initial)
+        let original = try store.setGrade(.score(15),course:8,item:weighted.courses[0].items[0],in:weighted)
+        let edits = [BatchGradeEdit(course:8,item:1,adjustment:.score(18)),.init(course:8,item:2,adjustment:.ignored),
+                     .init(course:9,item:1,adjustment:.score(46))]
+        let projected = try original.projectedBatch(edits)
+        XCTAssertEqual(projected.courses[0].homeGrade(for:7)?.score,66.7)
+        XCTAssertEqual(projected.courses[1].homeGrade(for:7)?.label,"92%")
+        let login = try XCTUnwrap(vault.login)
+        XCTAssertEqual(try store.restore(login).activity,original.activity)
+        XCTAssertThrowsError(try store.saveGradeBatch(edits + [edits[0]],in:original))
+        XCTAssertThrowsError(try store.saveGradeBatch(edits + [.init(course:8,item:4,adjustment:.ignored)],in:original))
+        XCTAssertThrowsError(try store.saveGradeBatch(edits + [.init(course:8,item:3,adjustment:.score(-1))],in:original))
+        XCTAssertEqual(try store.restore(login).activity,original.activity)
+        let saved = try store.saveGradeBatch(edits,in:original,reason:"Makeup")
+        let batch = try XCTUnwrap(saved.activity?.last?.batchID)
+        XCTAssertEqual(saved.undoableBatch(batch)?.count,3)
+        XCTAssertEqual(saved.activity?.last?.reason,"Makeup")
+        XCTAssertEqual(saved.courses[0].homeGrade(for:7)?.score,66.7)
+        var partial = saved
+        partial.activity?.removeLast()
+        XCTAssertNil(partial.undoableBatch(batch))
+        let restored = try store.saveGradeBatch([],in:saved,undo:batch)
+        XCTAssertNil(restored.undoableBatch(batch))
+        XCTAssertEqual(restored.courses[0].items[0].adjustment,.score(15))
+        XCTAssertNil(restored.courses[0].items[1].adjustment)
+        XCTAssertNil(restored.courses[1].items[0].adjustment)
+        XCTAssertEqual(restored.activity?.suffix(3).compactMap(\.undoOf).count,3)
+        XCTAssertThrowsError(try store.saveGradeBatch([],in:saved,undo:batch))
+        XCTAssertThrowsError(try store.saveGradeBatch(edits,in:original))
+    }
+
+    @MainActor func testBatchConflictProtectsOtherGrades() async throws {
+        let data = try await batchFixture()
+        let edits = [BatchGradeEdit(course:8,item:1,adjustment:.score(18)),.init(course:9,item:1,adjustment:.ignored)]
+        let changed = try store.saveWeights(.init(),course:9,in:data)
+        XCTAssertThrowsError(try store.saveGradeBatch(edits,in:data))
+        let applied = try store.saveGradeBatch(edits,in:changed)
+        let batch = try XCTUnwrap(applied.activity?.last?.batchID)
+        let newer = try store.setGrade(.score(17),course:8,item:applied.courses[0].items[0],in:applied)
+        XCTAssertNil(newer.undoableBatch(batch))
+        XCTAssertThrowsError(try store.saveGradeBatch([],in:applied,undo:batch))
+        let disk = try store.restore(XCTUnwrap(vault.login))
+        XCTAssertEqual(disk.courses[0].items[0].adjustment,.score(17))
+        XCTAssertEqual(disk.courses[1].items[0].adjustment,.ignored)
     }
 }

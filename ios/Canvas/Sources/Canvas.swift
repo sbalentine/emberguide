@@ -254,7 +254,7 @@ struct LocalGrade: Codable {
 struct WorkItem: Codable, Identifiable {
     // Local decisions come exclusively from the account snapshot, never from a network row.
     private enum CodingKeys: String,CodingKey {
-        case description,instructions,id,name,due_at,points_possible,submission,omit_from_final_grade,published
+        case locked_for_user,description,instructions,id,name,due_at,points_possible,submission,omit_from_final_grade,published
     }
     var adjustment:GradeAdjustment? = nil
     var effectiveScore:Double? {
@@ -268,11 +268,13 @@ struct WorkItem: Codable, Identifiable {
         published != false && omit_from_final_grade != true && submission?.excused != true && (points_possible ?? 0) > 0
     }
 
+    let locked_for_user: Bool?
     private var description: String?
     private(set) var instructions: String?
 
     func preparedForDashboard() -> Self {
         var copy = self
+        // A submission lock can coexist with a published description and score.
         copy.instructions = description.map(CanvasInstructions.plain)
         copy.description = nil
         return copy
@@ -316,6 +318,7 @@ extension WorkItem {
     init(local:LocalAssignment) {
         id = local.id
         name = local.title
+        locked_for_user = false
         description = nil
         instructions = nil
         let iso = ISO8601DateFormatter()
@@ -327,6 +330,25 @@ extension WorkItem {
         published = true
     }
 }
+/// Scored extra credit adds earned points but has no standalone percentage.
+struct GradeContribution: Identifiable {
+    let item: WorkItem
+    let score: Double
+    let points: Double
+    var id: Int { item.id }
+
+    init?(_ item: WorkItem) {
+        guard item.omit_from_final_grade != true, item.published != false,
+              item.submission?.excused != true,
+              let score = item.effectiveScore, score.isFinite,
+              let points = item.points_possible, points >= 0, points.isFinite,
+              points == 0 || (score / points * 1000).isFinite else { return nil }
+        self.item = item
+        self.score = score
+        self.points = points
+    }
+}
+
 struct CourseGrade: Identifiable {
     let course: ClassInfo
     let item: WorkItem
@@ -341,15 +363,11 @@ struct CourseGrade: Identifiable {
         return needsReview && rounded >= 70 ? "<70%" : rounded.formatted(.number.precision(.fractionLength(0...1))) + "%"
     }
     init?(_ info: ClassInfo, _ item: WorkItem) {
-        guard item.omit_from_final_grade != true, item.published != false,
-              item.submission?.excused != true,
-              let score = item.effectiveScore, score.isFinite,
-              let points = item.points_possible, points > 0, points.isFinite,
-              (score / points * 1000).isFinite else { return nil }
+        guard let contribution = GradeContribution(item), contribution.points > 0 else { return nil }
         self.course = info
         self.item = item
-        self.score = score
-        self.points = points
+        self.score = contribution.score
+        self.points = contribution.points
         if let raw = item.submission?.graded_at {
             let parser = ISO8601DateFormatter()
             let plain = parser.date(from:raw)
@@ -416,7 +434,7 @@ struct CanvasCourse: Codable, Identifiable {
         guard id < 0 || info.enrollments?.contains(where:{ $0.matches(student,course:id) }) == true else { return nil }
         var earned = 0.0, possible = 0.0
         for item in items {
-            guard let grade = CourseGrade(info,item) else { continue }
+            guard let grade = GradeContribution(item) else { continue }
             earned += grade.score
             possible += grade.points
         }
@@ -426,6 +444,38 @@ struct CanvasCourse: Codable, Identifiable {
         return ClassInfo.PublishedGrade(score:percent,letter:nil,source:id < 0 ? "Local class" : (adjusted ? "Adjusted · points" : "Points estimate"))
     }
 }
+extension CourseWeights {
+    func result(_ course:CanvasCourse) -> ClassInfo.PublishedGrade? {
+        guard let values else { return nil }
+        let rows = course.items.compactMap { item -> (String?,Double,Double)? in
+            guard let grade = GradeContribution(item) else { return nil }
+            return (assignments[String(item.id)],grade.score,grade.points)
+        }
+        guard let percent = WeightedCoursePreview.percent(rows:rows,weights:values), percent.isFinite else { return nil }
+        let partial = rows.contains { row in row.0.flatMap { values[$0] } == nil }
+        return .init(score:percent,letter:nil,source:(course.adjusted ? "Adjusted · " : "") + (partial ? "Weighted · provisional" : "Weighted"))
+    }
+}
+
+extension CanvasCourse {
+    func previewPercent(_ grades:[GradeContribution], edits:[Int:Double]) -> Double? {
+        if let plan = weights {
+            guard let weights = plan.values else { return nil }
+            let rows = grades.map { grade in
+                (plan.assignments[String(grade.item.id)], edits[grade.item.id] ?? grade.score, grade.points)
+            }
+            return WeightedCoursePreview.percent(rows:rows,weights:weights)
+        }
+        return GradeReplacementPreview.percent(rows:grades.map { ($0.item.id,$0.score,$0.points) },edits:edits)
+    }
+
+
+    func homeGrade(for student:Int) -> ClassInfo.PublishedGrade? {
+        if let weights { return weights.result(self) }
+        return displayGrade(for:student)
+    }
+}
+
 struct AlertOptions: Codable, Equatable {
     var grades = false
     var comments = false
@@ -545,8 +595,9 @@ struct CourseModule:Decodable,Identifiable {
         let locked_for_user:Bool?
         var locked:Bool { locked_for_user == true || content_details?.locked_for_user == true }
         func assignment(in course:CanvasCourse) -> WorkItem? {
-            guard type == "Assignment", let content_id, content_id > 0 else { return nil }
-            return course.items.first { $0.id == content_id && $0.published != false }
+            guard type == "Assignment", published != false, let content_id, content_id > 0,
+                  let work = course.items.first(where: { $0.id == content_id && $0.published != false }) else { return nil }
+            return work
         }
     }
     let id:Int
@@ -779,6 +830,7 @@ extension SchoolSnapshot {
 }
 
 struct SchoolSnapshot: Codable {
+    var activity: [GradeActivity]? = nil
     var automaticCategories:GradeCategorization? = nil
     var earnedBadges:[String:String]? = nil
     var term:SchoolTerm? = nil
@@ -1064,6 +1116,11 @@ final class DirectTransport: NSObject, CanvasTransport, URLSessionTaskDelegate {
 struct CanvasAPI {
     let login: Login
     let transport: CanvasTransport
+    static func assignmentURL(origin:String, course:Int, item:Int) -> URL? {
+        guard course > 0, item > 0, let school = try? school(origin) else { return nil }
+        return URL(string:"\(school)/courses/\(course)/assignments/\(item)")
+    }
+
     static func school(_ input: String) throws -> String {
         guard let c = URLComponents(string:input.trimmingCharacters(in:.whitespacesAndNewlines)),
               c.scheme?.lowercased() == "https", let host = c.host?.lowercased(), host.count <= 253, host.contains("."),
@@ -1370,14 +1427,17 @@ extension PersonalStore {
         case let .portable(point):
             // Save a rollback point before replacing any local work.
             guard manualCount < 5 else { throw SyncIssue.storage }
-            let applied = try point.applying(to:data)
+            var applied = try point.applying(to:data)
+            applied.recordActivity(from:data,login:login,source:.recovery)
             list.insert(RestorePoint(data),at:0)
             try JSONEncoder().encode(list).write(to:pointFile(login),options:[.atomic,.completeFileProtection])
             try JSONEncoder().encode(applied).write(to:file(login),options:protection(login))
             return (applied,list)
         case let .restore(id):
             guard let point = list.first(where:{$0.id == id}) else { throw SyncIssue.changed }
+            let previous = data
             data = try point.applying(to:data)
+            data.recordActivity(from:previous,login:login,source:.recovery)
             try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
             return (data,list)
         }
@@ -1423,27 +1483,19 @@ struct PersonalStore {
         try JSONEncoder().encode(latest).write(to:file(login),options:protection(login))
         return latest
     }
-    @MainActor func setGrade(_ change:GradeAdjustment?, course:Int, item:WorkItem, in snapshot:SchoolSnapshot) throws -> SchoolSnapshot {
+    @MainActor func setGrade(_ change:GradeAdjustment?, course:Int, item:WorkItem, in snapshot:SchoolSnapshot, reason:String? = nil, undoOf:UUID? = nil) throws -> SchoolSnapshot {
         guard let login = try vault.load(), login.account == snapshot.student.id,
               login.origin == snapshot.origin else { throw SyncIssue.changed }
         var latest = try restore(login)
         guard latest.updated == snapshot.updated,
               let c = latest.courses.firstIndex(where:{ $0.id == course }),
               let i = latest.courses[c].items.firstIndex(where:{ $0.id == item.id }) else { throw SyncIssue.changed }
+        let previous = latest
         let current = latest.courses[c].items[i]
         guard LocalGrade(item,change:.ignored).matches(current),
               current.adjustment == item.adjustment else { throw SyncIssue.changed }
-        var saved = latest.localGrades ?? [:]
-        let key = "\(course):\(item.id)"
-        var normalized = change
-        if case .score(let value) = change {
-            guard current.canAdjust, value.isFinite, (0...99999).contains(value) else { throw SyncIssue.malformed }
-            let rounded = (value * 100).rounded() / 100
-            normalized = current.submission?.score == rounded ? nil : .score(rounded)
-        }
-        saved[key] = normalized.map { LocalGrade(current,change:$0) }
-        latest.localGrades = saved.isEmpty ? nil : saved
-        latest.courses[c].items[i].adjustment = normalized
+        try latest.applyAdjustment(change,courseIndex:c,itemIndex:i)
+        latest.recordActivity(from:previous,login:login,courseID:course,source:undoOf == nil ? .manual : .undo,reason:reason,undoOf:undoOf)
         try JSONEncoder().encode(latest).write(to:file(login),options:protection(login))
         return latest
     }
@@ -1453,7 +1505,9 @@ struct PersonalStore {
         var latest = try restore(login)
         guard latest.updated == snapshot.updated,
               let index = latest.courses.firstIndex(where:{ $0.id == course }) else { throw SyncIssue.changed }
+        let previous = latest
         latest.courses[index].weights = weights
+        latest.recordActivity(from:previous,login:login,courseID:course)
         latest.automaticCategories?.generated[course] = nil
         if let weights {
             latest.automaticCategories?.pending[course]?.subtract(weights.assignments.keys.compactMap(Int.init))
@@ -1525,11 +1579,12 @@ struct PersonalStore {
         try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
         return data
     }
-    @MainActor func saveLocal(_ draft:LocalAssignment, remove:Bool = false, in snapshot:SchoolSnapshot) throws -> SchoolSnapshot {
+    @MainActor func saveLocal(_ draft:LocalAssignment, remove:Bool = false, in snapshot:SchoolSnapshot, undoOf:UUID? = nil) throws -> SchoolSnapshot {
         guard let login = try vault.load(), login.account == snapshot.student.id, login.origin == snapshot.origin else { throw SyncIssue.changed }
         var data = try restore(login)
         guard (remove || draft.valid), let index = data.courses.firstIndex(where:{ $0.id == draft.course }),
               !(data.hiddenIDs ?? []).contains(draft.course) else { throw SyncIssue.malformed }
+        let previous = data
         let prior = data.localWork?[draft.id]
         guard prior == snapshot.localWork?[draft.id], prior == nil || prior?.course == draft.course,
               !remove || prior != nil else { throw SyncIssue.changed }
@@ -1548,6 +1603,7 @@ struct PersonalStore {
         if remove || item.score != prior?.score || item.points != prior?.points {
             data.reviews?["\(item.course):\(item.id)"] = nil
         }
+        data.recordActivity(from:previous,login:login,courseID:draft.course,source:undoOf == nil ? .manual : .undo,undoOf:undoOf)
         try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
         return data
     }
@@ -1741,6 +1797,8 @@ struct PersonalStore {
             value.feedbackLedger = previous.feedbackLedger
             value.applyFeedbackMarks()
             value.hiddenIDs = previous.hiddenIDs
+            value.activity = previous.activity
+            value.recordActivity(from:previous,login:login,source:.canvas)
             value.localGrades = previous.localGrades
             value.reconcileGrades()
             value.classNames = previous.classNames
@@ -1927,11 +1985,11 @@ struct SparkLibrary {
                 if let score {
                     facts.append(score.label)
                     if let date = score.graded { facts.append("graded " + date.formatted(date:.abbreviated,time:.omitted)) }
-                    if let weights = course.weights {
-                        if let category = categories.first(where:{ $0.id == weights.assignments[String(item.id)] }) {
-                            facts.append(category.name + " " + category.percent + "%")
-                        } else { facts.append("uncategorized, excluded from weighted grade"); uncategorized += 1 }
-                    }
+                }
+                if GradeContribution(item) != nil, let weights = course.weights {
+                    if let category = categories.first(where:{ $0.id == weights.assignments[String(item.id)] }) {
+                        facts.append(category.name + " " + category.percent + "%")
+                    } else { facts.append("uncategorized, excluded from weighted grade"); uncategorized += 1 }
                 }
                 let messages = comments["\(course.id):\(item.id)"] ?? []
                 let feedback = messages.sorted { $0.date > $1.date }.map { "Feedback \($0.date): \($0.body)" }
