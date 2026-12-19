@@ -5,7 +5,7 @@ final class SparkEligibilityTests: XCTestCase {
         XCTAssertTrue(SparkEligibility.eligible(false,"submitted",nil,false))
         XCTAssertFalse(SparkEligibility.eligible(false,nil,0,false))
         XCTAssertFalse(SparkEligibility.eligible(false,"graded",nil,false))
-        XCTAssertFalse(SparkEligibility.eligible(true,nil,nil,false))
+        XCTAssertTrue(SparkEligibility.eligible(true,nil,nil,false))
     }
     func testEdgeCase() {
     // A non-nil score (even 0.0) means the submission has been scored, so it is not eligible.

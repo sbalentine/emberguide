@@ -14,7 +14,7 @@ struct SparkMath {
     init(_ course:CanvasCourse) {
         plan = course.weights
         weights = plan?.values ?? (plan == nil ? ["all":100] : [:])
-        for item in course.items where item.locked_for_user != true {
+        for item in course.items {
             guard let grade = CourseGrade(course.info,item) else { continue }
             guard let key = key(item) else { provisional = true; continue }
             totals[key,default:Total()].earned += grade.score
@@ -38,7 +38,7 @@ struct SparkMath {
         return active > 0 && value.isFinite ? value : nil
     }
     func projected(_ item:WorkItem, score:Double?) -> Double? {
-        guard item.locked_for_user != true,item.canAdjust,let key = key(item),
+        guard item.canAdjust,let key = key(item),
               (weights[key] ?? 0) > 0,let points = item.points_possible,points.isFinite,
               item.adjustment != .ignored else { return nil }
         var values = totals
@@ -64,6 +64,12 @@ struct SparkMath {
         if low >= target { return .points(0) }
         guard high >= target,high > low else { return .impossible }
         return .points(min(points,ceil((target-low)/(high-low)*points*100 - 1e-8)/100))
+    }
+}
+
+extension CanvasCourse {
+    func categorizationItems(replace: Bool) -> [WorkItem] {
+        items.filter { replace || weights?.assignments[String($0.id)] == nil }
     }
 }
 
@@ -179,11 +185,10 @@ struct SparkNotice:Decodable {
     let message:String?
     let posted_at:String?
     let published:Bool?
-    let locked_for_user:Bool?
     let workflow_state:String?
     let delayed_post_at:String?
     func record(_ course:CanvasCourse,now:Date) -> SparkLibrary.Record? {
-        guard id > 0,published != false,locked_for_user != true,
+        guard id > 0,published != false,
               workflow_state == nil || workflow_state == "active" || workflow_state == "published",
               let raw = posted_at,let posted = Self.parse(raw),posted <= now,
               now.timeIntervalSince(posted) < 14*86400 else { return nil }
@@ -226,11 +231,11 @@ extension PersonalStore {
                 var visited = Set<String>()
                 let blocked = Set(modules.flatMap { module in
                     (module.items ?? []).compactMap { item in
-                        module.locked || item.locked || item.published == false ? item.page_url : nil
+                        item.locked || item.published == false ? item.page_url : nil
                     }
                 })
                 var count = 0
-                let ranked = modules.filter { !$0.locked && $0.published != false }.reversed().sorted {
+                let ranked = modules.filter { $0.published != false }.reversed().sorted {
                     func distance(_ m:CourseModule) -> TimeInterval {
                         (m.items ?? []).compactMap { $0.assignment(in:course)?.due }.map { abs($0.timeIntervalSince(now)) }.min() ?? .infinity
                     }
@@ -255,7 +260,7 @@ extension PersonalStore {
                             } else {
                                 let lesson = try await api.lesson(item,course:course.id)
                                 if let id = lesson.assignmentID {
-                                    guard let work = course.items.first(where:{ $0.id == id && $0.published != false && $0.locked_for_user != true }) else { continue }
+                                    guard let work = course.items.first(where:{ $0.id == id && $0.published != false }) else { continue }
                                     due = work.due
                                 }
                                 text = lesson.text

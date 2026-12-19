@@ -87,11 +87,10 @@ def assignment_title_html(title, url, content)
   end
 end
 
-# Open work Spark should know about: unlocked, not graded, and not excused.
+# Open work Spark should know about: ungraded and not excused, including locked assignments.
 def assignment_open_for_ai?(record)
   submission = record["submission"] || {}
-  record["locked_for_user"] != true &&
-    submission["workflow_state"] != "graded" &&
+  submission["workflow_state"] != "graded" &&
     submission["score"].nil? &&
     submission["excused"] != true
 end

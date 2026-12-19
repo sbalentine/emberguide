@@ -177,7 +177,7 @@ class AiAssistantTest < Minitest::Test
     assert_includes context, "20 pts"
     assert_includes context, "Step 300: show your work."
     refute_includes context, "Graded already"
-    refute_includes context, "Not open yet"
+    assert_includes context, "Not open yet"
     refute_includes context, "trimmed to fit"
   end
 

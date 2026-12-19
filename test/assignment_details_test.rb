@@ -82,10 +82,10 @@ class AssignmentDetailsTest < Minitest::Test
     assert_equal "Own copy", module_item_saved_content(data, 1, quiz.merge("content" => { "text" => "Own copy" }))["text"]
   end
 
-  def test_open_for_ai_skips_graded_locked_and_excused_work
+  def test_open_for_ai_includes_locked_and_skips_graded_and_excused_work
     assert assignment_open_for_ai?({ "submission" => { "workflow_state" => "submitted" } })
     assert assignment_open_for_ai?({})
-    refute assignment_open_for_ai?({ "locked_for_user" => true })
+    assert assignment_open_for_ai?({ "locked_for_user" => true })
     refute assignment_open_for_ai?({ "submission" => { "workflow_state" => "graded" } })
     refute assignment_open_for_ai?({ "submission" => { "score" => 0 } })
     refute assignment_open_for_ai?({ "submission" => { "excused" => true } })

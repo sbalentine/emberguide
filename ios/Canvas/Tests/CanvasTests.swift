@@ -143,9 +143,9 @@ extension CanvasTests {
         stub.responses = [profile,courses,(200,#"[{"id":4,"name":"Lab","description":"<p>Read chapter 2</p>"},{"id":5,"name":"Later","locked_for_user":true,"description":"Private text"},{"id":6,"name":"None"}]"#,nil)]
         _ = try await store.sync(login,replacing:true)
         let restored = try store.restore(login)
-        XCTAssertEqual(restored.courses[0].items.map(\.instructions),["Read chapter 2",nil,nil])
+        XCTAssertEqual(restored.courses[0].items.map(\.instructions),["Read chapter 2","Private text",nil])
         let serialized = String(decoding:try Data(contentsOf:store.file(login)),as:UTF8.self)
-        XCTAssertFalse(serialized.contains("Private text"))
+        XCTAssertTrue(serialized.contains("Private text"))
         XCTAssertFalse(serialized.contains("<p>"))
         XCTAssertEqual(stub.requests.count,3)
     }
@@ -395,6 +395,28 @@ extension CanvasTests {
 }
 
 extension CanvasTests {
+    @MainActor func testDetailedAlertsLinkEachCommentToItsFullText() async throws {
+        let rows = #"[{"id":1,"name":"Quiz","points_possible":10,"submission":{"score":9,"grade":"A-"}},{"id":2,"name":"Project","submission":{"grade":"Pass"}}]"#
+        stub.responses = [profile,courses,(200,rows,nil)]
+        var data = try await store.sync(api.login,replacing:true)
+        data.classNames = [8:"Algebra"]
+        data.alerts = AlertOptions(grades:true,comments:true)
+        data.seenGrades = [8:[]]
+        data.feedback = [8:[]]
+        let long = String(repeating:"👏🏾",count:120)
+        let messages = [
+            FeedbackMessage(commentID:1,courseID:8,assignmentID:1,body:" Great\n  job! ",date:""),
+            FeedbackMessage(commentID:2,courseID:8,assignmentID:2,body:long+" More",date:"")
+        ]
+        var next = data
+        let alerts = next.detectChanges(from:data,fetched:[8:messages])
+        XCTAssertEqual(alerts.map(\.title),["Algebra · 9/10 · A-","Algebra · Pass","Algebra · Quiz","Algebra · Project"])
+        XCTAssertEqual(alerts.map(\.body),["Quiz","Project","Great job!",long+"…"])
+        XCTAssertEqual(alerts.suffix(2).map(\.target),messages.map(\.id))
+        var repeatSync = next
+        XCTAssertTrue(repeatSync.detectChanges(from:next,fetched:[8:messages]).isEmpty)
+    }
+
     @MainActor func testAlertLifecycle() async throws {
         let login = api.login
         let blank = (200,"[]",nil as String?)
@@ -406,13 +428,14 @@ extension CanvasTests {
         _ = try store.configure(AlertOptions(grades:true,comments:true),background:true,in:initial)
         let active = try XCTUnwrap(vault.load())
         XCTAssertEqual(active.background,true)
-        var received = [AlertChanges]()
+        var received = [[CanvasAlert]]()
         for _ in 0..<4 {
             _ = try await store.sync(active,replacing:false) { received.append($0) }
         }
-        XCTAssertEqual(received.map(\.grades),[1,0])
-        XCTAssertEqual(received.map(\.comments),[0,1])
-        XCTAssertEqual(received.compactMap(\.target).count,2)
+        XCTAssertEqual(received.map(\.count),[1,1])
+        XCTAssertEqual(received.first?.first?.title,"Math · 0")
+        XCTAssertEqual(received.first?.first?.body,"Quiz")
+        XCTAssertEqual(received.last?.first?.body,"Comment without text. Tap to view feedback.")
         let last = try store.restore(active)
         XCTAssertEqual(last.unavailableFeedback,true)
         XCTAssertEqual(last.feedback?[8],Set([1,3]))
@@ -427,11 +450,12 @@ extension CanvasTests {
         var data = try await store.sync(login,replacing:true)
         data.alerts = AlertOptions(grades:true,comments:true)
         var next = data
-        XCTAssertEqual(next.detectChanges(from:data,fetched:[8:[1]]),AlertChanges())
+        let message = FeedbackMessage(commentID:1,courseID:8,assignmentID:1,body:"Hello",date:"")
+        XCTAssertTrue(next.detectChanges(from:data,fetched:[8:[message]]).isEmpty)
         data.hiddenIDs = [8]
         data.seenGrades = [8:[]]
         data.feedback = [8:[]]
-        XCTAssertEqual(next.detectChanges(from:data,fetched:[8:[1]]),AlertChanges())
+        XCTAssertTrue(next.detectChanges(from:data,fetched:[8:[message]]).isEmpty)
     }
 }
 
@@ -502,16 +526,17 @@ extension CanvasTests {
         stub.responses = [profile,courses,rows(1),profile,courses,rows(1),(200,"[]",nil),profile,courses,rows(2),messages,profile,courses,rows(2),messages,profile,courses,rows(1),messages]
         let initial = try await store.sync(login,replacing:true)
         _ = try store.configure(AlertOptions(grades:true,comments:true),background:false,in:initial)
-        var changes = [AlertChanges]()
+        var changes = [[CanvasAlert]]()
         func sync() async throws -> SchoolSnapshot {
             try await store.sync(XCTUnwrap(vault.load()),replacing:false) { changes.append($0) }
         }
         _ = try await sync()
         let data = try await sync()
-        XCTAssertEqual(data.messages?.map(\.body),["Nice work"])
-        let id = try XCTUnwrap(changes.first?.target)
-        XCTAssertEqual(data.messages?.first?.id,id)
-        XCTAssertEqual(data.messages?.first?.unread,true)
+        XCTAssertEqual(data.messages?.map(\.body).sorted(),["Locked","Nice work"])
+        let message = try XCTUnwrap(data.messages?.first { $0.assignmentID == 1 })
+        let id = message.id
+        let lockedID = try XCTUnwrap(data.messages?.first { $0.assignmentID == 2 }?.id)
+        XCTAssertTrue(data.messages?.allSatisfy { $0.unread } == true)
         let slot = login.slot
         let ledger = FeedbackLedger(owner:"account")
         XCTAssertThrowsError(try store.updateFeedbackLedger(slot:UUID(),expected:nil,next:ledger))
@@ -519,16 +544,22 @@ extension CanvasTests {
         _ = try store.readFeedback(id)
         XCTAssertThrowsError(try store.updateFeedbackLedger(slot:slot,expected:enabled.feedbackLedger,next:ledger))
         let same = try await sync()
-        XCTAssertEqual(same.messages?.first?.unread,false)
-        XCTAssertEqual(same.feedbackLedger?.marks.values.first?.unread,false)
+        XCTAssertEqual(same.messages?.first { $0.id == id }?.unread,false)
+        XCTAssertEqual(same.feedbackLedger?.marks[message.statusKey]?.unread,false)
         _ = try store.markFeedback([id],unread:true)
         let back = try await sync()
-        XCTAssertEqual(back.messages?.first?.unread,true)
-        XCTAssertEqual(back.feedbackLedger?.marks.values.first?.unread,true)
+        XCTAssertEqual(back.messages?.first { $0.id == id }?.unread,true)
+        XCTAssertEqual(back.feedbackLedger?.marks[message.statusKey]?.unread,true)
         let newest = try XCTUnwrap(back.gradeUpdates?.first)
         XCTAssertEqual(newest.summary,"2 → 1")
         XCTAssertEqual(back.gradeUpdates?.count,2)
-        XCTAssertEqual(changes,[AlertChanges(grades:1,comments:1,target:id),AlertChanges(grades:1,target:newest.id)])
+        let first = try XCTUnwrap(data.gradeUpdates?.first)
+        XCTAssertEqual(changes,[
+            [CanvasAlert(target:first.id,title:"Math · 2",body:"Quiz"),
+             CanvasAlert(target:id,title:"Math · Quiz",body:"Nice work"),
+             CanvasAlert(target:lockedID,title:"Math · Locked",body:"Locked")],
+            [CanvasAlert(target:newest.id,title:"Math · 1",body:"Quiz")]
+        ])
         let hidden = try store.saveVisibility([8],in:back)
         XCTAssertEqual(hidden.messages?.count,0)
         XCTAssertEqual(hidden.gradeUpdates?.count,0)
@@ -596,14 +627,14 @@ extension CanvasTests {
         XCTAssertTrue(stub.requests.allSatisfy { $0.httpMethod == "GET" })
     }
     func testModuleOrderLocksAndFallback() async throws {
-        let modules = #"[{"id":2,"name":"Next","position":2,"state":"locked","items":[{"id":31,"type":"Page","title":"Secret"}]},{"id":3,"name":"Draft","published":false},{"id":1,"name":"Unit","position":1,"items_count":3,"items":[]}]"#
+        let modules = #"[{"id":2,"name":"Next","position":2,"state":"locked","items":[{"id":31,"type":"Page","title":"Secret"},{"id":32,"type":"Assignment","title":"Next lab","content_id":2,"locked_for_user":true}]},{"id":3,"name":"Draft","published":false},{"id":1,"name":"Unit","position":1,"items_count":3,"items":[]}]"#
         let items = #"[{"id":7,"type":"Assignment","title":"Locked","position":2,"content_details":{"locked_for_user":true}},{"id":9,"type":"Page","title":"Draft","published":false},{"id":6,"type":"Assignment","title":"Lab","position":1,"content_id":1}]"#
         stub.responses = [(200,modules,nil),(200,items,nil)]
         let results = try await api.modules(course:8)
         XCTAssertEqual(results.map(\.id),[1,2])
         XCTAssertEqual(results.first?.items?.map(\.id),[6,7])
-        XCTAssertTrue(results.first?.items?.last?.locked == true)
-        XCTAssertTrue(results.last?.items?.isEmpty == true)
+        XCTAssertEqual(results.first?.items?.last?.id,7)
+        XCTAssertEqual(results.last?.items?.map(\.id),[32])
         XCTAssertEqual(stub.requests.last?.url?.path,"/api/v1/courses/8/modules/1/items")
     }
     @MainActor func testRenewPreservesOnlyMatchingAccount() async throws {
@@ -648,10 +679,10 @@ extension CanvasTests {
         XCTAssertTrue(denied.unavailableFeedback == true)
         XCTAssertTrue(denied.messages?.isEmpty == true)
         XCTAssertThrowsError(try store.readFeedback(id))
-        let hidden = try await store.sync(active,replacing:false) { _ in XCTFail("Locked row sent alert") }
-        XCTAssertTrue(hidden.messages?.isEmpty == true)
-        XCTAssertTrue(hidden.gradeUpdates?.isEmpty == true)
-        XCTAssertEqual(hidden.unavailableFeedback,false)
+        let restored = try await store.sync(active,replacing:false)
+        XCTAssertEqual(restored.messages?.first?.body,"Review")
+        XCTAssertEqual(restored.gradeUpdates?.first?.summary,"3 → 5")
+        XCTAssertEqual(restored.unavailableFeedback,false)
     }
     @MainActor func testAchievementSettingsAndVisibility() async throws {
         let login = api.login
@@ -664,7 +695,7 @@ extension CanvasTests {
         _ = try store.saveLocal(LocalAssignment(course:8,title:"Local",score:10),in:saved)
         let synced = try await store.sync(login,replacing:false)
         XCTAssertEqual(synced.scoreTarget,90)
-        XCTAssertEqual(synced.achievementRows.map(\.id),[1])
+        XCTAssertEqual(synced.achievementRows.map(\.id),[1,2])
         XCTAssertTrue(synced.achievementRows.first?.submission?.late == true)
         let hidden = try store.saveVisibility([8],in:synced)
         XCTAssertTrue(hidden.achievementRows.isEmpty)
@@ -830,7 +861,7 @@ extension CanvasTests {
         let report = DailyReport(data,now:date,calendar:cal)
         XCTAssertEqual(report.events,["Trip","Concert"])
         XCTAssertEqual(report.missing.map { $0.item.id },[1])
-        XCTAssertEqual(report.due.map { $0.item.id },[2])
+        XCTAssertEqual(report.due.map { $0.item.id }.sorted(),[2,3])
         XCTAssertEqual(report.tomorrow.map { $0.item.id },[4])
         data.hiddenIDs = [8]
         let hidden = DailyReport(data,now:date,calendar:cal)
@@ -941,7 +972,7 @@ extension CanvasTests {
     private func sparkSchool() throws -> SchoolSnapshot {
         let data = Data(#"""
         [{"id":100,"name":"Signed Syllabus","points_possible":10,"submission":{"score":6,"late":true},"description":"Return with a signature."},
-         {"id":101,"name":"Locked secret","locked_for_user":true},
+         {"id":101,"name":"Locked worksheet","locked_for_user":true},
          {"id":102,"name":"Unpublished secret","published":false},
          {"id":103,"name":"Excused secret","submission":{"excused":true}},
          {"id":104,"name":"Ignored essay","submission":{"score":4},"points_possible":8}]
@@ -971,6 +1002,7 @@ extension CanvasTests {
         let school = try sparkSchool()
         let library = SparkLibrary(school) { _ in "90% Weighted · provisional" }
         XCTAssertFalse(school.overview.contains("Signed Syllabus"))
+        XCTAssertTrue(library.records.contains { $0.title == "Locked worksheet" })
         XCTAssertFalse(library.records.contains { ($0.course + $0.title + $0.detail).lowercased().contains("secret") })
         let result = try library.selection("Teacher feedback on Signed Syllabus?",budget:950)
         XCTAssertEqual(result.courses,[8])
@@ -1036,7 +1068,7 @@ extension CanvasTests {
         XCTAssertFalse(scoped.json.contains("Hidden secret"))
         let result = try library.selection("What is due tomorrow?",budget:280,now:now)
         XCTAssertTrue(result.json.contains("Field trip form"))
-        XCTAssertTrue(try library.selection("How many outstanding?",budget:280).json.contains("91 outstanding"))
+        XCTAssertTrue(try library.selection("How many outstanding?",budget:280).json.contains("92 outstanding"))
         XCTAssertEqual(try library.selection("Anything",budget:2).json,"[]")
     }
 }
@@ -1054,8 +1086,8 @@ extension CanvasTests {
         course.items[3].adjustment = .ignored
         let final = course.items[1]
         let plain = SparkMath(course)
-        XCTAssertEqual(plain.percent(),100)
-        XCTAssertEqual(plain.required(final,target:90),.points(8))
+        XCTAssertEqual(plain.percent(),55)
+        XCTAssertEqual(plain.required(final,target:90),.impossible)
         XCTAssertEqual(plain.required(course.items[3],target:90),.unavailable)
         course.weights = CourseWeights(categories:[.init(id:"a",name:"Labs",percent:"20"),.init(id:"b",name:"Tests",percent:"80")],assignments:["1":"a","2":"b"])
         let weighted = SparkMath(course)
@@ -1216,7 +1248,7 @@ extension CanvasTests {
 extension CanvasTests {
     @MainActor func testNewGradesQueueAndManualPrecedence() async throws {
         let initial = (200,#"[{"id":1,"name":"Lab","submission":{"score":7}},{"id":2,"name":"Test"}]"#,nil as String?)
-        let posted = (200,#"[{"id":1,"name":"Lab","submission":{"score":8}},{"id":2,"name":"Test","submission":{"score":0}},{"id":3,"name":"Paper","submission":{"score":5}}]"#,nil as String?)
+        let posted = (200,#"[{"id":1,"name":"Lab","submission":{"score":8}},{"id":2,"name":"Test","locked_for_user":true,"submission":{"score":0}},{"id":3,"name":"Paper","locked_for_user":true,"submission":{"score":5}}]"#,nil as String?)
         stub.responses = [profile,courses,initial,profile,courses,posted,profile,courses,posted]
         let login = api.login
         let data = try await store.sync(login,replacing:true)
@@ -1229,6 +1261,8 @@ extension CanvasTests {
         let fresh = try await store.sync(login,replacing:false)
         XCTAssertEqual(try store.restore(login).automaticCategories?.pending[8],[2,3])
         let course = try XCTUnwrap(fresh.courses.first)
+        XCTAssertEqual(course.categorizationItems(replace:false).map(\.id), [2,3])
+        XCTAssertEqual(course.categorizationItems(replace:true).map(\.id), [1,2,3])
         XCTAssertThrowsError(try store.categorize([2:"bad"],course:course,in:fresh))
         let manual = try store.categorize([2:"lab"],course:course,in:fresh)
         XCTAssertEqual(manual.automaticCategories?.pending[8],[3])

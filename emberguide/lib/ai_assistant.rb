@@ -527,7 +527,7 @@ def ai_module_item_line(item, overrides)
   "#{indent}- #{item["title"]} (#{details.join("; ")})#{ai_indented_instructions(item.dig("content", "text"), indent)}"
 end
 
-# Every open assignment (not graded, not locked) in visible classes with its
+# Every open assignment (including locked work) in visible classes with its
 # full instructions, soonest due first. Assignments whose instructions already
 # appear under this week's modules point there instead of repeating them.
 def ai_open_assignment_lines(data, course_names, overrides, shown_ids)

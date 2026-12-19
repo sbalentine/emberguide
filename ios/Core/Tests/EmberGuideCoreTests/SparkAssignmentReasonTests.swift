@@ -8,7 +8,7 @@ final class SparkAssignmentReasonTests: XCTestCase {
     func testEdgeCase() {
         XCTAssertEqual(
             SparkAssignmentReason.reason(locked: true, state: "unsubmitted", score: nil, excused: true),
-            "locked"
+            "excused"
         )
         XCTAssertNil(
             SparkAssignmentReason.reason(locked: false, state: "unsubmitted", score: nil, excused: false)

@@ -15,8 +15,11 @@ private final class NotificationPresenter: NSObject, UNUserNotificationCenterDel
     func userNotificationCenter(_ center:UNUserNotificationCenter, didReceive response:UNNotificationResponse,
         withCompletionHandler completionHandler:@escaping () -> Void) {
         let identifier = response.notification.request.identifier
-        if [Self.dailyID,Self.weeklyID].contains(identifier),
-           response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
+            completionHandler()
+            return
+        }
+        if [Self.dailyID,Self.weeklyID].contains(identifier) {
             DispatchQueue.main.async { self.weekly = identifier == Self.weeklyID; self.openDaily = true }
         } else if let raw = response.notification.request.content.userInfo["update"] as? String,
            let id = UUID(uuidString:raw) {
@@ -627,7 +630,7 @@ private enum SparkCategorizer {
         guard #available(iOS 26.0, *), let weights = course.weights else { return nil }
         let options = weights.categories.enumerated().map { index, category in
             let samples = course.items.lazy.filter {
-                $0.id != item.id && $0.locked_for_user != true && weights.assignments[String($0.id)] == category.id
+                $0.id != item.id && weights.assignments[String($0.id)] == category.id
             }.prefix(3).map { String($0.name.prefix(60)) }
             return "\(index+1). \(category.name.prefix(80)) (examples: \(samples.joined(separator:", ")))"
         }
@@ -657,9 +660,7 @@ private struct SparkCategoryButton:View {
             status = "Spark needs on-device Apple Intelligence. You can still pick categories manually."
             return
         }
-        let rows = (item.map { [$0] } ?? course.items).filter {
-            $0.locked_for_user != true && (replace || course.weights?.assignments[String($0.id)] == nil)
-        }
+        let rows = item.map { [$0] } ?? course.categorizationItems(replace:replace)
         guard !rows.isEmpty else { status = "No available assignments to categorize."; return }
         job = Task { @MainActor in
             defer { job = nil }
@@ -697,7 +698,7 @@ private struct SparkCategoryButton:View {
             Button("Fill unassigned") { categorize(replace:false) }
             Button("Replace existing choices too",role:.destructive) { categorize(replace:true) }
         } message: {
-            Text("Spark skips locked work and unclear matches. Changes affect weighted estimates and sync with your family when sharing is enabled.")
+            Text("Spark includes locked assignments and skips unclear matches. Changes affect weighted estimates and sync with your family when sharing is enabled.")
         }
         .onDisappear { job?.cancel() }
     }
@@ -1384,16 +1385,16 @@ private struct AssignmentCalendar<Row: View>: View {
         guard let last = try? store.restore(login), Date().timeIntervalSince(last.updated) >= 290 else { return }
         _ = try? await store.sync(login,replacing:false,notify:post)
     }
-    static func post(_ updates:AlertChanges) {
-        let content = UNMutableNotificationContent()
-        content.title = "EmberGuide"
-        var lines = [String]()
-        if updates.grades > 0 { lines.append(updates.grades == 1 ? "A grade was posted or updated." : "Grades were posted or updated.") }
-        if updates.comments > 0 { lines.append(updates.comments == 1 ? "A new assignment comment was posted." : "New assignment comments were posted.") }
-        if let target = updates.target { content.userInfo = ["update":target.uuidString] }
-        content.body = lines.joined(separator:" ")
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil)) { _ in }
+    static func post(_ updates:[CanvasAlert]) {
+        let center = UNUserNotificationCenter.current()
+        for update in updates {
+            let content = UNMutableNotificationContent()
+            content.title = update.title
+            content.body = update.body
+            content.userInfo = ["update":update.target.uuidString]
+            content.sound = .default
+            center.add(UNNotificationRequest(identifier:update.target.uuidString,content:content,trigger:nil)) { _ in }
+        }
     }
     static func reset() {
         try? schedule(false)
@@ -1525,7 +1526,7 @@ private struct FeedbackInbox<Row:View>: View {
             .navigationDestination(for:UUID.self) { id in
                 if let m = data.messages?.first(where:{$0.id == id}),
                    let course = data.courses.first(where:{$0.id == m.courseID}),
-                   let item = course.items.first(where:{$0.id == m.assignmentID && $0.locked_for_user != true}) {
+                   let item = course.items.first(where:{$0.id == m.assignmentID}) {
                     List {
                         Section(course.info.name) {
                             Text(item.name).font(.headline)
@@ -1685,8 +1686,7 @@ private struct ModuleLesson<Row:View>:View {
             let result = try await CanvasAPI(login:login,transport:store.transport).lesson(item,course:course.id)
             try Task.checkCancellation()
             guard try store.vault.load()?.slot == login.slot,
-                  let fresh = try store.restore(login).visibleSnapshot.courses.first(where:{$0.id == course.id}) else { throw SyncIssue.changed }
-            if let id = result.assignmentID, fresh.items.contains(where:{$0.id == id && $0.locked_for_user == true}) { throw SyncIssue.forbidden }
+                  try store.restore(login).visibleSnapshot.courses.contains(where:{$0.id == course.id}) else { throw SyncIssue.changed }
             content = result
         } catch {
             if !Task.isCancelled { issue = error as? SyncIssue ?? .offline }
@@ -1700,7 +1700,7 @@ private struct ModuleLesson<Row:View>:View {
                 Text(issue.rawValue)
                 Button("Try again") { retry += 1 }
             } else if let content {
-                if let id = content.assignmentID,let work = course.items.first(where:{$0.id == id && $0.locked_for_user != true}) {
+                if let id = content.assignmentID,let work = course.items.first(where:{$0.id == id}) {
                     Section("Related assignment") { assignment(work,course.id) }
                 }
                 Section {
@@ -1832,12 +1832,11 @@ private struct ModuleBrowser<Row:View>:View {
                 if modules.isEmpty { ContentUnavailableView("No published modules",systemImage:"books.vertical") }
                 ForEach(modules) { module in
                     Section(module.name) {
-                        if module.locked { Label("Locked in Canvas",systemImage:"lock") }
-                        else if let items = module.items, !items.isEmpty {
+                        if let items = module.items, !items.isEmpty {
                             ForEach(items) { item in
                                 if let work = item.assignment(in:course) {
                                     assignment(work,course.id)
-                                } else if item.locked || (item.type == "Assignment" && course.items.contains(where:{$0.id == item.content_id && $0.locked_for_user == true})) {
+                                } else if item.locked {
                                     Label("Locked in Canvas",systemImage:"lock")
                                 } else if item.type == "File" {
                                     NavigationLink {
@@ -2569,7 +2568,7 @@ private struct PersonalDashboard: View {
                     if let snapshot {
                         ForEach(snapshot.gradeUpdates ?? []) { change in
                             if let course = snapshot.courses.first(where:{$0.id == change.course}),
-                               let item = course.items.first(where:{$0.id == change.assignment && $0.locked_for_user != true}) {
+                               let item = course.items.first(where:{$0.id == change.assignment}) {
                                 Section {
                                     Text(verbatim:change.summary).font(.title3.bold()).foregroundStyle(Color.cyan)
                                     assignment(item,course.id)
@@ -2595,6 +2594,10 @@ private struct PersonalDashboard: View {
         savedSnapshot = recent
         spark = false
         editingClasses = false
+        reportOpen = nil
+        pointsOpen = false
+        localClassesOpen = false
+        localDraft = nil
         if recent.gradeUpdates?.contains(where:{$0.id == target}) == true {
             inboxOpen = false
             highlight = target
@@ -2954,7 +2957,7 @@ private struct PersonalDashboard: View {
             guard let pending = queue.pending[course.id], !pending.isEmpty, let weights = course.weights else { continue }
             var choices = [Int:String]()
             do {
-                for item in course.items where pending.contains(item.id) && item.locked_for_user != true && weights.assignments[String(item.id)] == nil {
+                for item in course.items where pending.contains(item.id) && weights.assignments[String(item.id)] == nil {
                     try Task.checkCancellation()
                     choices[item.id] = try await SparkCategorizer.category(for:item,in:course) ?? ""
                 }
@@ -3027,6 +3030,7 @@ private struct PersonalDashboard: View {
         Section {
             Toggle("New and updated grades",isOn:toggleAlert(\.grades))
             Toggle("Assignment comment alerts",isOn:toggleAlert(\.comments))
+            Text("Alerts include class and assignment names, grades or comment previews. To hide them on the Lock Screen, set Show Previews to When Unlocked in iOS notification settings.").font(.footnote)
             Toggle("Sync feedback",isOn:Binding(get:{ savedSnapshot?.alerts?.fetchComments == true },set:setInbox))
                 .disabled(savedSnapshot?.alerts?.comments == true)
             if savedSnapshot?.alerts?.fetchComments == true {
@@ -3075,7 +3079,7 @@ private struct PersonalDashboard: View {
             }
         } header: { Text("Canvas alerts") }
         footer: {
-            Text("Checks every five minutes while the app is active with alerts, feedback sync, automatic categorization or background refresh enabled. Background checks are scheduled by iOS and may be delayed. Enabling background refresh allows access to the saved login and school data while locked after the first unlock following a restart. Alerts omit names, scores and comment text.")
+            Text("Checks every five minutes while the app is active with alerts, feedback sync, automatic categorization or background refresh enabled. Background checks are scheduled by iOS and may be delayed. Enabling background refresh allows access to the saved login and school data while locked after the first unlock following a restart.")
         }.disabled(job != nil)
     }
 
@@ -3487,10 +3491,8 @@ private struct PersonalDashboard: View {
                         Text("Unassigned").tag("")
                         ForEach(weights.categories) { category in Text(verbatim:category.name).tag(category.id) }
                     }.pickerStyle(.menu)
-                    if row.locked_for_user != true {
-                        SparkCategoryButton(course:subject,item:row) { choices in
-                            savedSnapshot = try store.categorize(choices,course:subject,in:data)
-                        }
+                    SparkCategoryButton(course:subject,item:row) { choices in
+                        savedSnapshot = try store.categorize(choices,course:subject,in:data)
                     }
                 }
                 if let local = savedSnapshot?.localWork?[row.id], local.course == course {
@@ -3504,8 +3506,6 @@ private struct PersonalDashboard: View {
                 }
                 if row.id < 0 {
                     Text("Saved on this device only").foregroundStyle(Color.muted)
-                } else if row.locked_for_user == true {
-                    Label("Locked in Canvas", systemImage:"lock.fill").foregroundStyle(Color.muted)
                 } else {
                     Text("Instructions").font(.headline)
                     SavedInstructions(text:row.instructions ?? "")
@@ -3753,7 +3753,7 @@ private struct SparkTarget:View {
     @State private var proposed = 80
     var body:some View {
         let math = SparkMath(course)
-        let items = course.newestAssignments.filter { $0.canAdjust && $0.locked_for_user != true && $0.adjustment != .ignored }
+        let items = course.newestAssignments.filter { $0.canAdjust && $0.adjustment != .ignored }
         let selected = items.first(where:{ $0.id == choice }) ?? items.first
         Form {
             if let current = math.percent() {

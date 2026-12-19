@@ -187,8 +187,8 @@ network, such as a gaming PC, and **Spark** appears in the menu for questions li
 "What should I focus on tonight?" or "What should I study for the Unit 2 test?". By
 default, answers come only from data EmberGuide has already saved: current grades, missing and
 upcoming work, each class's This Week in Class module with its announcements
-and saved instructions, every open assignment (not yet graded, not locked) with
-its full instructions, the full text of directly linked class pages (once per
+and saved instructions, every ungraded, non-excused assignment (including locked work) with
+its available instructions, the full text of directly linked class pages (once per
 page), and recent scores. Linked pages are also checked for test and quiz
 mentions. Instructions are never shortened, and
 an assignment already described under This Week in Class isn't repeated. Nothing
