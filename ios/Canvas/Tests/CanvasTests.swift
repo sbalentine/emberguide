@@ -1336,8 +1336,12 @@ extension CanvasTests {
         XCTAssertThrowsError(try store.categorize([2:"bad"],course:course,in:fresh))
         let manual = try store.categorize([2:"lab"],course:course,in:fresh)
         XCTAssertEqual(manual.automaticCategories?.pending[8],[3])
+        XCTAssertEqual(manual.activity?.last?.source,.manual)
+        XCTAssertEqual(manual.activity?.last?.change.summary,"Unassigned → Labs")
         XCTAssertThrowsError(try store.categorize([2:"test"],course:course,in:fresh,automatic:true))
-        _ = try store.categorize([3:"test"],course:course,in:fresh,automatic:true)
+        let generated = try store.categorize([3:"test"],course:course,in:fresh,automatic:true)
+        XCTAssertEqual(generated.activity?.last?.source,.spark)
+        XCTAssertEqual(generated.activity?.last?.assignment,3)
         let reloaded = try await store.sync(login,replacing:false)
         XCTAssertEqual(reloaded.courses.first?.weights?.assignments,["1":"lab","2":"lab","3":"test"])
         XCTAssertTrue(reloaded.automaticCategories?.pending.isEmpty == true)
@@ -1356,5 +1360,118 @@ extension CanvasTests {
                         "https://school.example.edu?token=secret","https://school.example.edu/path"] {
             XCTAssertNil(CanvasAPI.assignmentURL(origin:invalid,course:8,item:17))
         }
+    }
+}
+
+extension CanvasTests {
+    @MainActor func testActivityUndoConflictAndCanvasWithoutAlerts() async throws {
+        let login = api.login
+        func fetch(_ score: Int) async throws -> SchoolSnapshot {
+            stub.responses = [profile,courses,(200,"""
+            [{"id":1,"name":"Lab","points_possible":10,"submission":{"score":\(score)}}]
+            """,nil)]
+            return try await store.sync(login,replacing:vault.login == nil)
+        }
+        var data = try await fetch(5)
+        XCTAssertNil(data.activity)
+        func change(_ value: GradeAdjustment?) throws {
+            data = try store.setGrade(value,course:8,item:data.courses[0].items[0],in:data,reason:"  Makeup  ")
+        }
+        try change(.score(8))
+        let first = try XCTUnwrap(data.activity?.last)
+        XCTAssertEqual(first.reason,"Makeup")
+        XCTAssertEqual(first.author,GradeAuthor.current(login))
+        XCTAssertEqual(first.change.summary,"5/10 → 8/10 (adjusted)")
+        let stale = data
+        try change(.score(8))
+        XCTAssertEqual(data.activity?.count,1)
+        try change(.ignored)
+        XCTAssertThrowsError(try store.undoGrade(first,in:stale))
+        let ignored = try XCTUnwrap(data.activity?.last)
+        data = try store.undoGrade(ignored,in:data)
+        XCTAssertEqual(data.activity?.last?.undoOf,ignored.id)
+        XCTAssertEqual(data.activity?.last?.source,.undo)
+        XCTAssertEqual(data.courses[0].items[0].adjustment,.score(8))
+        XCTAssertThrowsError(try store.undoGrade(first,in:stale))
+        try change(nil)
+        let cleared = try XCTUnwrap(data.activity?.last)
+        data = try store.undoGrade(cleared,in:data)
+        XCTAssertEqual(data.courses[0].items[0].adjustment,.score(8))
+        data = try await fetch(9)
+        let canvas = try XCTUnwrap(data.activity?.last)
+        XCTAssertEqual(canvas.source,.canvas)
+        XCTAssertEqual(canvas.change.summary,"5/10 → 9/10")
+        XCTAssertNil(canvas.author)
+        XCTAssertTrue(canvas.reason?.contains("cleared") == true)
+        var journal = WorkspaceJournal()
+        journal.captureActivity([canvas])
+        XCTAssertTrue(journal.pending.isEmpty)
+        XCTAssertNil(data.courses[0].items[0].adjustment)
+        XCTAssertThrowsError(try store.undoGrade(canvas,in:data))
+        let refreshed = try await fetch(9)
+        XCTAssertEqual(refreshed.activity,data.activity)
+        XCTAssertEqual(refreshed.activity?.count,6)
+    }
+
+    @MainActor func testActivityJournalSurvivesZeroNetChangeAndDoesNotEcho() async throws {
+        let login = api.login
+        stub.responses = [profile,courses,(200,#"[{"id":1,"name":"Lab","points_possible":10,"submission":{"score":7}}]"#,nil)]
+        var peer = try await store.sync(login,replacing:true)
+        var data = try store.setGrade(.ignored,course:8,item:peer.courses[0].items[0],in:peer)
+        data = try store.setGrade(nil,course:8,item:data.courses[0].items[0],in:data)
+        var sender = WorkspaceJournal()
+        sender.captureActivity(try XCTUnwrap(data.activity))
+        XCTAssertEqual(sender.pending.count,2)
+        XCTAssertTrue(try sender.merged().isEmpty)
+        var receiver = WorkspaceJournal()
+        receiver.edits = try JSONDecoder().decode([String:WorkspaceEdit].self,from:JSONEncoder().encode(sender.edits))
+        receiver.mergeActivity(into:&peer)
+        receiver.mergeActivity(into:&peer)
+        XCTAssertEqual(peer.activity,data.activity)
+        receiver.captureActivity(peer.activity ?? [])
+        XCTAssertTrue(receiver.pending.isEmpty)
+        let last = try XCTUnwrap(peer.activity?.last)
+        XCTAssertTrue(last.canUndo(in:peer))
+        peer.hiddenIDs = [8]
+        XCTAssertFalse(last.canUndo(in:peer))
+    }
+
+    @MainActor func testActivityLocalScoreWeightsAndRecovery() async throws {
+        let login = api.login
+        stub.responses = [profile,courses,(200,"[]",nil)]
+        var data = try await store.sync(login,replacing:true)
+        var draft = LocalAssignment(course:8,title:"Art",score:6)
+        data = try store.saveLocal(draft,in:data)
+        let point = try XCTUnwrap(store.recover(.create,in:data).1.first)
+        draft.score = 8
+        data = try store.saveLocal(draft,in:data)
+        data = try store.undoGrade(try XCTUnwrap(data.activity?.last),in:data)
+        XCTAssertEqual(data.localWork?[draft.id]?.score,6)
+        let weights = CourseWeights(categories:[.init(id:"a",name:"Labs",percent:"100")],
+                                    assignments:[String(draft.id):"a"])
+        data = try store.saveWeights(weights,course:8,in:data)
+        XCTAssertEqual(data.activity?.suffix(2).map(\.change.summary),["Points → Labs 100%","Unassigned → Labs"])
+        let count = try XCTUnwrap(data.activity?.count)
+        data = try store.recover(.restore(point.id),in:data).0
+        XCTAssertEqual(data.activity?.count,count+2)
+        XCTAssertEqual(data.activity?.last?.source,.recovery)
+    }
+
+    func testActivityNameIsScopedToFamilyAndStudent() throws {
+        let login = api.login
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let key = "family." + login.slot.uuidString
+        defaults.set(["one","owner"],forKey:key)
+        let first = GradeAuthor.current(login,defaults:defaults)
+        defaults.set("Dad",forKey:"gradeName." + first.id)
+        XCTAssertEqual(GradeAuthor.current(login,defaults:defaults).name,"Dad")
+        defaults.set(["two","owner"],forKey:key)
+        XCTAssertNotEqual(GradeAuthor.current(login,defaults:defaults).name,"Dad")
+        defaults.set(["one","owner"],forKey:key)
+        let sibling = Login(origin:login.origin,token:login.token,expiry:nil,account:8,slot:login.slot)
+        XCTAssertNotEqual(GradeAuthor.current(sibling,defaults:defaults).name,"Dad")
+        XCTAssertEqual(GradeAuthor.clean("  Test\n  user "),"Test user")
     }
 }

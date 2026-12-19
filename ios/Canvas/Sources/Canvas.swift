@@ -832,6 +832,7 @@ extension SchoolSnapshot {
 }
 
 struct SchoolSnapshot: Codable {
+    var activity: [GradeActivity]? = nil
     var automaticCategories:GradeCategorization? = nil
     var earnedBadges:[String:String]? = nil
     var term:SchoolTerm? = nil
@@ -1428,14 +1429,17 @@ extension PersonalStore {
         case let .portable(point):
             // Save a rollback point before replacing any local work.
             guard manualCount < 5 else { throw SyncIssue.storage }
-            let applied = try point.applying(to:data)
+            var applied = try point.applying(to:data)
+            applied.recordActivity(from:data,login:login,source:.recovery)
             list.insert(RestorePoint(data),at:0)
             try JSONEncoder().encode(list).write(to:pointFile(login),options:[.atomic,.completeFileProtection])
             try JSONEncoder().encode(applied).write(to:file(login),options:protection(login))
             return (applied,list)
         case let .restore(id):
             guard let point = list.first(where:{$0.id == id}) else { throw SyncIssue.changed }
+            let previous = data
             data = try point.applying(to:data)
+            data.recordActivity(from:previous,login:login,source:.recovery)
             try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
             return (data,list)
         }
@@ -1481,13 +1485,14 @@ struct PersonalStore {
         try JSONEncoder().encode(latest).write(to:file(login),options:protection(login))
         return latest
     }
-    @MainActor func setGrade(_ change:GradeAdjustment?, course:Int, item:WorkItem, in snapshot:SchoolSnapshot) throws -> SchoolSnapshot {
+    @MainActor func setGrade(_ change:GradeAdjustment?, course:Int, item:WorkItem, in snapshot:SchoolSnapshot, reason:String? = nil, undoOf:UUID? = nil) throws -> SchoolSnapshot {
         guard let login = try vault.load(), login.account == snapshot.student.id,
               login.origin == snapshot.origin else { throw SyncIssue.changed }
         var latest = try restore(login)
         guard latest.updated == snapshot.updated,
               let c = latest.courses.firstIndex(where:{ $0.id == course }),
               let i = latest.courses[c].items.firstIndex(where:{ $0.id == item.id }) else { throw SyncIssue.changed }
+        let previous = latest
         let current = latest.courses[c].items[i]
         guard LocalGrade(item,change:.ignored).matches(current),
               current.adjustment == item.adjustment else { throw SyncIssue.changed }
@@ -1502,6 +1507,7 @@ struct PersonalStore {
         saved[key] = normalized.map { LocalGrade(current,change:$0) }
         latest.localGrades = saved.isEmpty ? nil : saved
         latest.courses[c].items[i].adjustment = normalized
+        latest.recordActivity(from:previous,login:login,courseID:course,source:undoOf == nil ? .manual : .undo,reason:reason,undoOf:undoOf)
         try JSONEncoder().encode(latest).write(to:file(login),options:protection(login))
         return latest
     }
@@ -1511,7 +1517,9 @@ struct PersonalStore {
         var latest = try restore(login)
         guard latest.updated == snapshot.updated,
               let index = latest.courses.firstIndex(where:{ $0.id == course }) else { throw SyncIssue.changed }
+        let previous = latest
         latest.courses[index].weights = weights
+        latest.recordActivity(from:previous,login:login,courseID:course)
         latest.automaticCategories?.generated[course] = nil
         if let weights {
             latest.automaticCategories?.pending[course]?.subtract(weights.assignments.keys.compactMap(Int.init))
@@ -1583,11 +1591,12 @@ struct PersonalStore {
         try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
         return data
     }
-    @MainActor func saveLocal(_ draft:LocalAssignment, remove:Bool = false, in snapshot:SchoolSnapshot) throws -> SchoolSnapshot {
+    @MainActor func saveLocal(_ draft:LocalAssignment, remove:Bool = false, in snapshot:SchoolSnapshot, undoOf:UUID? = nil) throws -> SchoolSnapshot {
         guard let login = try vault.load(), login.account == snapshot.student.id, login.origin == snapshot.origin else { throw SyncIssue.changed }
         var data = try restore(login)
         guard (remove || draft.valid), let index = data.courses.firstIndex(where:{ $0.id == draft.course }),
               !(data.hiddenIDs ?? []).contains(draft.course) else { throw SyncIssue.malformed }
+        let previous = data
         let prior = data.localWork?[draft.id]
         guard prior == snapshot.localWork?[draft.id], prior == nil || prior?.course == draft.course,
               !remove || prior != nil else { throw SyncIssue.changed }
@@ -1606,6 +1615,7 @@ struct PersonalStore {
         if remove || item.score != prior?.score || item.points != prior?.points {
             data.reviews?["\(item.course):\(item.id)"] = nil
         }
+        data.recordActivity(from:previous,login:login,courseID:draft.course,source:undoOf == nil ? .manual : .undo,undoOf:undoOf)
         try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
         return data
     }
@@ -1799,6 +1809,8 @@ struct PersonalStore {
             value.feedbackLedger = previous.feedbackLedger
             value.applyFeedbackMarks()
             value.hiddenIDs = previous.hiddenIDs
+            value.activity = previous.activity
+            value.recordActivity(from:previous,login:login,source:.canvas)
             value.localGrades = previous.localGrades
             value.reconcileGrades()
             value.classNames = previous.classNames

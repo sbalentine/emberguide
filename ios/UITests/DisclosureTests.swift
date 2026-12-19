@@ -594,6 +594,40 @@ extension DisclosureTests {
         XCTAssertTrue(app.buttons["Grade category, Tests"].waitForExistence(timeout:3))
     }
 
+    func testGradeActivityUndo() {
+        let app = XCUIApplication()
+        app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString
+        app.launchArguments = ["lockedGrade"]
+        app.launch()
+        let science = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Science,'")).firstMatch
+        XCTAssertTrue(science.waitForExistence(timeout:12))
+        science.tap()
+        app.buttons["Class modules"].tap()
+        let lab = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Science lab'")).firstMatch
+        XCTAssertTrue(lab.waitForExistence(timeout:6))
+        lab.tap()
+        XCTAssertTrue(app.staticTexts["Locked in Canvas"].waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["17 / 20"].exists)
+        app.buttons["Change grade"].tap()
+        let field = app.textFields["Earned points"]
+        field.tap()
+        field.typeText("19")
+        app.buttons["Save score"].tap()
+        XCTAssertTrue(app.staticTexts["19 / 20"].waitForExistence(timeout:4))
+        let history = app.buttons["Grade history"]
+        if !history.isHittable { app.swipeUp() }
+        XCTAssertTrue(history.waitForExistence(timeout:5))
+        history.tap()
+        let undo = app.buttons["Undo grade change"]
+        XCTAssertTrue(undo.waitForExistence(timeout:5))
+        if !undo.isHittable { app.swipeUp() }
+        undo.tap()
+        app.buttons["Undo change"].tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout:5))
+        app.navigationBars.buttons.element(boundBy:0).tap()
+        XCTAssertTrue(app.staticTexts["17 / 20"].waitForExistence(timeout:4))
+    }
+
     func testLockedAssignmentGrade() {
         let app = XCUIApplication()
         app.launchEnvironment["FIXTURE_SLOT"] = UUID().uuidString

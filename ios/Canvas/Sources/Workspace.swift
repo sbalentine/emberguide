@@ -128,6 +128,7 @@
     var assignmentIDs: [String]? = nil
     var automaticIDs: [String]? = nil
     var autoCategorize: Bool? = nil
+    var activity: GradeActivity? = nil
   }
   struct WorkspaceJournal: Codable {
     var slot: UUID?
@@ -137,6 +138,29 @@
     var engineState: Data?
     var backups = [RestorePoint]()
     var staged: WorkspaceRows?
+    // A nil row is a harmless no-op for older clients. Each activity has its own immutable
+    // record so rapid edits survive a single sync, even when their net grade change is zero.
+    mutating func captureActivity(_ history: [GradeActivity]) {
+      var clock = edits.values.map(\.clock).max() ?? 0
+      for event in history where event.source != .canvas && edits[event.id.uuidString] == nil {
+        clock += 1
+        let id = event.id.uuidString
+        edits[id] = WorkspaceEdit(id:id,clock:clock,key:"activity/" + id,value:nil,fields:nil,activity:event)
+        pending.insert(id)
+      }
+    }
+
+    func mergeActivity(into snapshot: inout SchoolSnapshot) {
+      var known = Set((snapshot.activity ?? []).map(\.id))
+      let incoming = edits.values.filter { edit in edit.activity.map { !known.contains($0.id) } ?? false }
+        .sorted { ($0.clock,$0.id) < ($1.clock,$1.id) }
+      for edit in incoming {
+        guard let event = edit.activity, edit.id == event.id.uuidString, event.source != .canvas,
+              edit.key == "activity/" + edit.id, known.insert(event.id).inserted else { continue }
+        snapshot.appendActivity(event)
+      }
+    }
+
     mutating func capture(_ rows: WorkspaceRows, generated: [Int:[String:String]] = [:]) throws {
       let clock = (edits.values.map(\.clock).max() ?? 0) + 1
       for key in Set(rows.keys).union(baseline.keys) where rows[key] != baseline[key] {

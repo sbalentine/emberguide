@@ -81,3 +81,15 @@ Each weighted class shares its category names, percentages and one category choi
 **Settings → Spark → Categorize new grades** is off by default. With Family Sync enabled, changing it affects the family workspace. A Canvas refresh queues newly posted or changed grades in visible weighted classes, including zero scores. A device with available Apple Intelligence processes its queue while EmberGuide is active. Pending tasks and model prompts stay local. A manual category takes precedence over an automatic suggestion. Update all devices to get per-assignment conflict handling.
 
 For a device check, assign two different items offline on two family accounts and reconnect. Verify both assignments, their weighted estimate and the automation toggle agree. Next, manually assign a newly graded item while a second device is categorizing it. Confirm the manual choice appears on both.
+
+## Grade activity
+
+Open **Grade activity** below Recent grades or **Grade history** on an assignment. Tracking starts with new edits. Existing overrides keep their values without an inferred author. Canvas changes are detected during refresh, independently of alerts. The first download is a baseline. Each device keeps its own Canvas observations, including regrades that clear an adjustment.
+
+Set **Settings → iCloud & family → Grade activity name** on each device. When possible the default comes from the current share participant’s first name. Otherwise the app uses a short member label. Each record keeps the name at the time of the edit and a student-scoped author identifier. The name is a display preference and does not authenticate the person holding a device. Devices sharing an iCloud account share the same member filter.
+
+Family sync includes prior and future EmberGuide activity, including assignment and course names, changed values, display names and optional reasons. Avoid sensitive details in reasons. Canvas observations stay local. Activity uses the existing FamilyEdit payload with a unique operation ID and a nil projection value. Older clients can apply the grade without displaying activity or attributing their own edits. Recovery points and private backup exports do not include the timeline. Restoring a point records the resulting changes without rolling back history.
+
+Undo is available for the latest eligible score, ignore or restore action. It adds a new entry and checks the latest saved state. Category and weight changes, Canvas updates, assignment creation or deletion and undo entries are read-only. Offline edits on another device cannot be checked until sync. Sync before undoing shared changes.
+
+For a two-account check, set different names, edit a score with a short reason offline, reconnect and confirm both devices show one matching entry. Change the score on the other device, sync and confirm the first Undo action is unavailable. Undo the second edit, then verify the restored score and attribution on both devices.

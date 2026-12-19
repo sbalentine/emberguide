@@ -686,6 +686,114 @@ private struct SparkCategoryButton:View {
     }
 }
 
+private struct GradeActivityView: View {
+    @Binding var snapshot: SchoolSnapshot?
+    var courseID: Int?
+    var itemID: Int?
+    @State private var selectedClass: Int?
+    @State private var selectedMember: String?
+    @State private var source: GradeActivity.Source?
+    @State private var days = 0
+    @State private var query = ""
+    @State private var pending: GradeActivity?
+    @State private var conflict = false
+
+    private var history: [GradeActivity] {
+        guard let data = snapshot else { return [] }
+        let hidden = Set(data.hiddenIDs ?? [])
+        return (data.activity ?? []).filter {
+            !hidden.contains($0.course) && (courseID == nil || $0.course == courseID)
+                && (itemID == nil || $0.assignment == itemID)
+        }.sorted { $0.date > $1.date }
+    }
+
+    private func filters(_ events: [GradeActivity]) -> some View {
+        let names = Dictionary(events.map { ($0.course,$0.courseName) },uniquingKeysWith:{ first,_ in first })
+        let authors = Dictionary(events.compactMap(\.author).map { ($0.id,$0.name) },uniquingKeysWith:{ first,_ in first })
+        return Section {
+            if courseID == nil {
+                Picker("Class",selection:$selectedClass) {
+                    Text("All classes").tag(Int?.none)
+                    ForEach(names.keys.sorted(),id:\.self) { id in Text(verbatim:names[id] ?? "").tag(Optional(id)) }
+                }
+            }
+            Picker("Member",selection:$selectedMember) {
+                Text("Everyone").tag(String?.none)
+                ForEach(authors.keys.sorted(),id:\.self) { id in Text(verbatim:authors[id] ?? "").tag(Optional(id)) }
+            }
+            Picker("Source",selection:$source) {
+                Text("All sources").tag(GradeActivity.Source?.none)
+                ForEach(GradeActivity.Source.allCases,id:\.self) { value in Text(value.rawValue).tag(Optional(value)) }
+            }
+            Picker("Period",selection:$days) {
+                Text("7 days").tag(7)
+                Text("30 days").tag(30)
+                Text("All").tag(0)
+            }.pickerStyle(.segmented)
+        }.listRowBackground(Color.panel)
+    }
+
+    private func row(_ event: GradeActivity) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text(verbatim:event.title).font(.headline)
+            if courseID == nil { Text(verbatim:event.courseName).font(.subheadline).foregroundStyle(.secondary) }
+            Text(verbatim:event.change.summary).font(.body.monospacedDigit()).foregroundStyle(Color.lavender)
+            if let note = event.reason { Text(verbatim:note).font(.callout) }
+            Text(verbatim:[event.author?.name,event.source.rawValue,event.date.formatted(date:.abbreviated,time:.shortened)]
+                .compactMap { $0 }.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+            if let data = snapshot, event.canUndo(in:data) {
+                Button("Undo grade change",systemImage:"arrow.uturn.backward") { pending = event }
+                    .buttonStyle(.borderless).font(.subheadline)
+            }
+        }.padding(.vertical,4).listRowBackground(Color.panel)
+    }
+
+    var body: some View {
+        let events = history
+        let cutoff = Calendar.current.date(byAdding:.day,value:-days,to:Date()) ?? .distantPast
+        let rows = events.filter { event in
+            (selectedClass == nil || selectedClass == event.course)
+                && (selectedMember == nil || selectedMember == event.author?.id)
+                && (source == nil || source == event.source)
+                && (days == 0 || event.date >= cutoff)
+                && (query.isEmpty || [event.title,event.courseName,event.reason ?? "",event.author?.name ?? ""]
+                    .contains { $0.localizedCaseInsensitiveContains(query) })
+        }
+        List {
+            if !events.isEmpty { filters(events) }
+            if rows.isEmpty {
+                ContentUnavailableView(events.isEmpty ? "No grade changes yet" : "No matching changes",
+                    systemImage:"clock.arrow.circlepath",
+                    description:Text(events.isEmpty ? "New edits and Canvas updates will appear here." : "Try another filter or search."))
+            } else {
+                Section {
+                    ForEach(rows) { event in row(event) }
+                } footer: {
+                    Text("Canvas updates show when this device detected them. You can undo the latest eligible score or ignore change. Canvas stays unchanged.")
+                }
+            }
+        }
+        .scrollContentBackground(.hidden).background(Color.ink)
+        .navigationTitle(itemID == nil ? "Grade activity" : "Grade history")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text:$query,prompt:"Find a change")
+        .confirmationDialog("Undo grade change?",isPresented:Binding(get:{ pending != nil },set:{ if !$0 { pending = nil } }),
+                            titleVisibility:.visible,presenting:pending) { event in
+            Button("Undo change",role:.destructive) {
+                guard let data = snapshot else { return }
+                do { snapshot = try CanvasRefresh.store.undoGrade(event,in:data) }
+                catch { conflict = true }
+            }
+            Button("Cancel",role:.cancel) {}
+        } message: { event in
+            Text(verbatim:event.title + "\nReverse " + event.change.summary + " in EmberGuide?")
+        }
+        .alert("Couldn’t undo grade change",isPresented:$conflict) {
+            Button("OK",role:.cancel) {}
+        } message: { Text("The grade may have changed. Sync and check the latest activity.") }
+    }
+}
+
 private struct AssignmentDetail: View {
     @Binding var snapshot: SchoolSnapshot?
     let courseID: Int
@@ -705,6 +813,10 @@ private struct AssignmentDetail: View {
                 List {
                     overview(data, course, item)
                     grading(data, course, item)
+                    NavigationLink {
+                        GradeActivityView(snapshot:$snapshot,courseID:courseID,itemID:itemID)
+                    } label: { Label("Grade history",systemImage:"clock.arrow.circlepath") }
+                    .listRowBackground(Color.panel)
                     if item.id > 0 {
                         Section("Instructions") { SavedInstructions(text:item.instructions ?? "") }
                         let feedback = (data.messages ?? []).filter {
@@ -824,8 +936,8 @@ private struct AssignmentDetail: View {
             if let local = data.localWork?[itemID], local.course == courseID {
                 Button("Edit local assignment",systemImage:"pencil") { original = data; draft = local }
             } else if item.adjustment != nil || (item.omit_from_final_grade != true && item.submission?.excused != true) {
-                AssignmentGrading(item:item) { adjustment in
-                    snapshot = try store.setGrade(adjustment,course:courseID,item:item,in:data)
+                AssignmentGrading(item:item) { adjustment,reason in
+                    snapshot = try store.setGrade(adjustment,course:courseID,item:item,in:data,reason:reason)
                 }
             }
             if let grade, grade.needsReview {
@@ -847,7 +959,7 @@ private struct AssignmentDetail: View {
                 }.pickerStyle(.menu)
                 if item.locked_for_user != true {
                     SparkCategoryButton(course:course,item:item) { choices in
-                        snapshot = try store.categorize(choices,course:course,in:data)
+                        snapshot = try store.categorize(choices,course:course,in:data,suggested:true)
                     }
                 }
             }
@@ -857,7 +969,8 @@ private struct AssignmentDetail: View {
 
 private struct AssignmentGrading: View {
     let item: WorkItem
-    let apply: (GradeAdjustment?) throws -> Void
+    let apply: (GradeAdjustment?,String) throws -> Void
+    @State private var reason = ""
     @State private var points = ""
     @State private var editing = false
     @State private var failed = false
@@ -870,7 +983,8 @@ private struct AssignmentGrading: View {
     }
     private func save(_ change:GradeAdjustment?) {
         do {
-            try apply(change)
+            try apply(change,reason)
+            reason = ""
             editing = false
             points = ""
         } catch { failed = true }
@@ -905,6 +1019,10 @@ private struct AssignmentGrading: View {
                     Button("Ignore for grading",systemImage:"minus.circle") { save(.ignored) }
                 }
             }
+            TextField("Reason (optional, shared with family)",text:$reason)
+                .textFieldStyle(.roundedBorder).onChange(of:reason) { _,text in
+                    if text.count > 240 { reason = String(text.prefix(240)) }
+                }
             Text("Changes affect your EmberGuide estimate. Your Canvas grade stays the same.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -2833,6 +2951,7 @@ private struct PersonalDashboard: View {
             backups.stop()
             backups.activate(store)
         }
+        .onChange(of:savedSnapshot?.activity?.last?.id) { _,_ in family.changed() }
         .onChange(of:localRows) { _,_ in
             backups.changed()
             family.changed()
@@ -2895,7 +3014,7 @@ private struct PersonalDashboard: View {
                                 Button("Grade weights",systemImage:"slider.horizontal.3") { editingWeights = true }
                                 if course.weights != nil, let data = savedSnapshot {
                                     SparkCategoryButton(course:course,item:nil) { choices in
-                                        savedSnapshot = try store.categorize(choices,course:course,in:data)
+                                        savedSnapshot = try store.categorize(choices,course:course,in:data,suggested:true)
                                     }
                                 }
                                 Button("What-if grades",systemImage:"chart.line.uptrend.xyaxis") { whatIf = true }
@@ -3464,6 +3583,11 @@ private struct PersonalDashboard: View {
                     .padding(.horizontal,11).padding(.vertical,5).background(Color.lavender.opacity(0.15),in:Capsule())
             }
         }.listRowBackground(Color.panel).id(Destination.recent)
+        NavigationLink {
+            GradeActivityView(snapshot:$savedSnapshot)
+        } label: {
+            Label("Grade activity",systemImage:"list.bullet.rectangle").foregroundStyle(Color.lavender)
+        }.listRowBackground(Color.panel)
         gradeReviews(data,all:grades.filter(\.needsReview))
         ForEach(days,id:\.self) { group in
             if selectedDay != group, let rows = groups[group] {

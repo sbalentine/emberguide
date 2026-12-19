@@ -101,7 +101,7 @@ extension PersonalStore {
 
     // Merge into the latest snapshot after inference. Never replace a concurrent picker or family edit.
     @MainActor func categorize(_ choices:[Int:String], course:CanvasCourse, in snapshot:SchoolSnapshot,
-                               automatic:Bool = false) throws -> SchoolSnapshot {
+                               automatic:Bool = false, suggested:Bool = false) throws -> SchoolSnapshot {
         guard let login = try vault.load(), login.origin == snapshot.origin,
               login.account == snapshot.student.id else { throw SyncIssue.changed }
         var data = try restore(login)
@@ -123,7 +123,9 @@ extension PersonalStore {
             data.automaticCategories?.pending[course.id]?.remove(id)
             data.automaticCategories?.generated[course.id,default:[:]][key] = automatic && !choice.isEmpty ? choice : nil
         }
+        let previous = data
         data.courses[index].weights = weights
+        data.recordActivity(from:previous,login:login,courseID:course.id,source:automatic || suggested ? .spark : .manual)
         try JSONEncoder().encode(data).write(to:file(login),options:protection(login))
         return data
     }
